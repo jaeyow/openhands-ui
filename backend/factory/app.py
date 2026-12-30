@@ -37,6 +37,11 @@ class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class RouteOverride(BaseModel):
+    profile: Profile | None = None  # null clears the override
+    reason: str = Field(default="", max_length=500)
+
+
 class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -277,6 +282,20 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         except ValueError as exc:
             raise HTTPException(404, str(exc))
         return store.get_feature(feature_id)
+
+    @app.put("/api/features/{feature_id}/tickets/{seq}/route")
+    async def set_route(feature_id: int, seq: int, body: RouteOverride):
+        ticket = _ticket_by_seq(feature_id, seq)
+        if ticket["stage"] == "completed":
+            raise HTTPException(409, "This ticket is already completed.")
+        store.set_route_override(ticket["id"], body.profile.value if body.profile else None,
+                                 body.reason or None)
+        store.add_event("ticket.route_override", "owner",
+                        {"profile": body.profile.value if body.profile else None, "reason": body.reason},
+                        feature_id=feature_id, ticket_id=ticket["id"])
+        applies = ("when the ticket starts" if ticket["stage"] == "todo"
+                   else "if the ticket is retried or escalated; the running agent is not changed")
+        return {"profile": body.profile.value if body.profile else None, "applies": applies}
 
     @app.get("/api/features/{feature_id}/tickets")
     async def list_tickets(feature_id: int):

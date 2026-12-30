@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 KINDS = ("code", "writing")
 RISKS = ("none", "login", "data", "security")
+SIZES = ("small", "medium", "large")
+CLARITIES = ("clear", "unclear")
 _HEAD = re.compile(r"^###\s+Ticket\s+(\d+)\s*:\s*(.+?)\s*$", re.M)
 
 
@@ -14,6 +16,8 @@ class PlannedTicket:
     blocked_by: list[int] = field(default_factory=list)
     kind: str = "code"
     risk: str = "none"
+    size: str = "medium"
+    clarity: str = "unclear"
     what_to_build: str = ""
     acceptance: list[str] = field(default_factory=list)
 
@@ -67,6 +71,12 @@ def _parse_one(seq: int, title: str, body: str, errors: list[str]) -> PlannedTic
     if risk not in RISKS:
         errors.append(f"Ticket {seq}: Risk must be one of {', '.join(RISKS)}.")
     t.kind, t.risk = kind, risk
+    t.size = (_field(body, "Size") or "medium").lower()
+    t.clarity = (_field(body, "Clarity") or "unclear").lower()
+    if t.size not in SIZES:
+        errors.append(f"Ticket {seq}: Size must be one of {', '.join(SIZES)}.")
+    if t.clarity not in CLARITIES:
+        errors.append(f"Ticket {seq}: Clarity must be one of {', '.join(CLARITIES)}.")
     build = re.search(r"^What to build\s*:\s*(.*?)(?=^Acceptance criteria\s*:|\Z)", body, re.M | re.I | re.S)
     t.what_to_build = build.group(1).strip() if build else ""
     if not t.what_to_build:

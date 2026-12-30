@@ -135,6 +135,13 @@ MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     """,
+    # 7: routing inputs and the Owner's override
+    """
+    ALTER TABLE tickets ADD COLUMN size TEXT NOT NULL DEFAULT 'medium';
+    ALTER TABLE tickets ADD COLUMN clarity TEXT NOT NULL DEFAULT 'unclear';
+    ALTER TABLE tickets ADD COLUMN route_override TEXT;
+    ALTER TABLE tickets ADD COLUMN route_override_reason TEXT;
+    """,
 ]
 
 

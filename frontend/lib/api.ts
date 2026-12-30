@@ -4,7 +4,7 @@ export type Spec = { id: number; feature_id: number; version: number; title: str
 export type NeedsYou = { feature_id: number; title: string; kind: string; step: string };
 export type PlannedTicket = { seq: number; title: string; blocked_by: number[]; kind: string; risk: string; what_to_build: string; acceptance: string[] };
 export type TicketSet = { id: number; version: number; status: string; tickets: PlannedTicket[] };
-export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null };
+export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null; route_override: string | null; route_override_reason: string | null; size: string; clarity: string };
 export type ProofItem = { id: number; kind: "screenshot" | "report" | "log" | "test_output"; name: string; url: string };
 export type Proof = {
   ticket: { seq: number; title: string; stage: string };
@@ -27,6 +27,9 @@ const post = (url: string, body?: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
+  setRoute: (id: number, seq: number, profile: string | null, reason: string) =>
+    fetch(`/api/features/${id}/tickets/${seq}/route`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ profile, reason }) })
+      .then((r) => json<{ profile: string | null; applies: string }>(r)),
   proof: (id: number, seq: number) => fetch(`/api/features/${id}/tickets/${seq}/proof`, { cache: "no-store" }).then((r) => json<Proof>(r)),
   text: (url: string) => fetch(url, { cache: "no-store" }).then((r) => r.text()),
   ticketSet: (id: number) => fetch(`/api/features/${id}/ticket-set`, { cache: "no-store" }).then((r) => json<TicketSet>(r)),

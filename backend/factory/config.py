@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     agent_server_url: str
     qwen_endpoint: str = "http://host.docker.internal:8888/v1"
     orchestrator_profile: str = "claude-code"
-    developer_profile: str = "omp"  # interim fixed choice; routing arrives in ticket 09
+    escalation_profile: str = "claude-code"
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
     gate_command_timeout_seconds: int = 600

@@ -15,6 +15,7 @@ from . import git
 from .actions import parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, Profile, RunStatus
+from .routing import route_ticket
 from .store import Store
 
 EXCERPT = 3000
@@ -76,10 +77,17 @@ class Runner:
         self._store.add_event(kind, actor, data, feature_id=feature["id"], ticket_id=ticket["id"])
 
     # --- Developer -----------------------------------------------------------------------
+    def _choose_route(self, ticket: dict) -> tuple[Profile, str]:
+        """The Owner's override wins; otherwise the routing rules decide. Either way the reason is kept."""
+        if ticket.get("route_override"):
+            why = ticket.get("route_override_reason") or "no reason given"
+            return Profile(ticket["route_override"]), f"Owner override: {why}"
+        r = route_ticket(ticket)
+        return r.profile, r.reason
+
     async def _start_developer(self, feature: dict, ticket: dict) -> None:
         fid, seq = feature["id"], ticket["seq"]
-        profile = Profile(self._settings.developer_profile)
-        reason = "interim: fixed developer profile from config (routing arrives in a later ticket)"
+        profile, reason = self._choose_route(ticket)
         run_id = str(uuid.uuid4())  # chosen and stored before the engine is called
         agent_run = self._store.create_agent_run(
             fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason)
@@ -162,7 +170,9 @@ class Runner:
         for label, command in (("build", self._settings.build_command), ("test", self._settings.test_command)):
             if not command.strip():
                 continue
-            result = await self._engine.execute(workspace, command, self._settings.gate_command_timeout_seconds)
+            # FACTORY_GATE=1 lets a product tell the factory's official check from a developer's own run.
+            result = await self._engine.execute(
+                workspace, f"export FACTORY_GATE=1; {command}", self._settings.gate_command_timeout_seconds)
             passed = result.exit_code == 0
             self._event("ticket.gate", "factory", feature, ticket, step=label, command=command,
                         passed=passed, exit_code=result.exit_code, timed_out=result.timed_out,
@@ -204,11 +214,18 @@ class Runner:
     # --- failed rounds -------------------------------------------------------------------
     async def _round_failed(self, feature: dict, ticket: dict, dev_run: dict, source: str, detail: str) -> None:
         fid = feature["id"]
-        failed = self._store.count_events(fid, "ticket.round_failed", ticket["id"]) + 1
-        self._event("ticket.round_failed", "factory", feature, ticket, source=source, round=failed, detail=_tail(detail))
-        if failed >= self._settings.max_failed_rounds_primary:
-            self._stop(fid, ticket, f"{failed} failed rounds (last: {source}). Escalation arrives in a later ticket; "
-                                    "it needs your decision.")
+        in_run = 1 + sum(1 for e in self._store.list_events(fid, ("ticket.round_failed",))
+                         if e["ticket_id"] == ticket["id"] and e["data"].get("run") == dev_run["engine_run_id"])
+        self._event("ticket.round_failed", "factory", feature, ticket, source=source, round=in_run,
+                    run=dev_run["engine_run_id"], profile=dev_run["profile"], detail=_tail(detail))
+        escalated = dev_run["profile"] == self._settings.escalation_profile
+        cap = self._settings.max_failed_rounds_escalated if escalated else self._settings.max_failed_rounds_primary
+        if in_run >= cap:
+            if not escalated:
+                await self._escalate(feature, ticket, dev_run, source, in_run)
+            else:
+                self._stop(fid, ticket, f"{in_run} failed rounds on {dev_run['profile']} (last: {source}). "
+                                        "It needs your decision.")
             return
         advice = {"gate": "The factory ran the checks and they failed.",
                   "review": "The Reviewer asked for changes.",
@@ -224,6 +241,48 @@ class Runner:
         if ticket["stage"] != "in_progress":
             self._store.set_ticket_stage(ticket["id"], "in_progress")
             self._event("ticket.stage", "factory", feature, ticket, stage="in_progress", reason=f"{source} failed")
+
+    def _history(self, feature: dict, ticket: dict) -> str:
+        """Everything that happened on this ticket, for the agent that takes over."""
+        lines = []
+        for e in self._store.list_events(feature["id"]):
+            if e["ticket_id"] != ticket["id"]:
+                continue
+            d = e["data"]
+            if e["kind"] == "ticket.developer_finished":
+                lines.append(f"- Developer ({d.get('commits') and len(d['commits'])} commits) said: {d.get('summary', '')[:600]}")
+            elif e["kind"] == "ticket.round_failed":
+                lines.append(f"- Round {d['round']} failed at {d['source']} (agent {d.get('profile')}):\n{d['detail'][:1500]}")
+        return _tail("\n".join(lines), 6000)
+
+    async def _escalate(self, feature: dict, ticket: dict, old_run: dict, source: str, rounds: int) -> None:
+        """Hand the ticket to the stronger agent, in the same workspace, with the full history."""
+        fid = feature["id"]
+        profile = Profile(self._settings.escalation_profile)
+        reason = (f"escalated from {old_run['profile']} to {profile.value} after {rounds} failed rounds "
+                  f"(last failure: {source})")
+        try:
+            await self._engine.interrupt(old_run["engine_run_id"])
+        except EngineError:
+            pass
+        self._store.set_run_status(old_run["id"], "escalated")
+        run_id = str(uuid.uuid4())
+        agent_run = self._store.create_agent_run(
+            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason)
+        self._store.set_ticket_route(ticket["id"], profile.value, reason)
+        if ticket["stage"] != "in_progress":
+            self._store.set_ticket_stage(ticket["id"], "in_progress")
+        self._event("ticket.escalated", "factory", feature, ticket, from_profile=old_run["profile"],
+                    to_profile=profile.value, rounds=rounds, reason=reason, run_id=run_id)
+        prompt = (self._developer_prompt(feature, ticket)
+                  + "\n\n## You are taking over\n"
+                  "Another agent already worked on this ticket and could not get it accepted. Their work is committed "
+                  "in this repository (see `git log`). Here is the full history of what went wrong:\n"
+                  + self._history(feature, ticket)
+                  + "\n\nFix the remaining problems, make sure the build and tests pass, and commit.")
+        await self._engine.start_run(profile, self._ticket_dir(fid, ticket["seq"]), prompt, run_id=run_id)
+        self._event("ticket.developer_running", "factory", feature, ticket, agent_run=agent_run,
+                    workspace=self._ticket_dir(fid, ticket["seq"]))
 
     # --- Reviewer ------------------------------------------------------------------------
     async def _check_reviewer(self, feature: dict, ticket: dict) -> None:

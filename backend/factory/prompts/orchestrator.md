@@ -43,6 +43,8 @@ one sitting. Order them so each is blocked only by EARLIER tickets. Use exactly 
 Blocked by: none
 Kind: code
 Risk: none
+Size: small
+Clarity: clear
 What to build: The end-to-end behaviour this ticket makes work, from the user's point of view.
 Acceptance criteria:
 - A checkable statement
@@ -52,13 +54,17 @@ Acceptance criteria:
 Blocked by: 1
 Kind: writing
 Risk: login
+Size: large
+Clarity: unclear
 What to build: ...
 Acceptance criteria:
 - ...
 </factory-action>
 
 Kind is `code` or `writing` (docs, blog posts, copy). Risk is `none`, `login`, `data` or `security`
-(pick the riskiest that applies). The factory checks the format and will send back any errors
+(pick the riskiest that applies). Size is `small`, `medium` or `large`; Clarity is `clear` when the
+requirements and tests are unambiguous, otherwise `unclear`. The factory uses Kind, Risk, Size and
+Clarity to choose which agent builds the ticket, so be honest: when unsure, say `unclear`. The factory checks the format and will send back any errors
 for you to fix. The Owner approves the set before anything is built.
 
 The Owner's message follows.

@@ -61,9 +61,9 @@ def test_the_gate_runs_in_the_sandbox_workspace_build_first_and_stops_at_the_fir
     play_developer(engine, run, "a.py")
     wait_for(lambda: events(live, fid, "ticket.round_failed"), "failed round")
     ws = engine.runs[run]["workspace"]
-    assert engine.commands[:1] == [(ws, "npm run build")]
+    assert engine.commands[:1] == [(ws, "export FACTORY_GATE=1; npm run build")]
     assert all(cwd == ws for cwd, _ in engine.commands)
-    assert ("npm test" not in [c for _, c in engine.commands])  # tests are not run on a broken build
+    assert not any("npm test" in c for _, c in engine.commands)  # tests are not run on a broken build
 
 
 def test_a_timed_out_command_fails_the_gate_and_says_so(live, engine):

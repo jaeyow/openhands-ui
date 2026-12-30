@@ -143,10 +143,10 @@ class Store:
     def create_tickets(self, feature_id: int, set_id: int, planned: list) -> None:
         for t in planned:
             self.db.execute(
-                "INSERT INTO tickets (feature_id, seq, title, body, set_id, blocked_by, kind, risk, acceptance)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO tickets (feature_id, seq, title, body, set_id, blocked_by, kind, risk, size, clarity, acceptance)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (feature_id, t.seq, self._redactor.redact(t.title), self._redactor.redact(t.what_to_build),
-                 set_id, json.dumps(t.blocked_by), t.kind, t.risk,
+                 set_id, json.dumps(t.blocked_by), t.kind, t.risk, t.size, t.clarity,
                  self._redactor.redact(json.dumps(t.acceptance))))
 
     @staticmethod
@@ -235,3 +235,7 @@ class Store:
 
     def clear_proofs(self, ticket_id: int) -> None:
         self.db.execute("DELETE FROM proofs WHERE ticket_id=?", (ticket_id,))
+
+    def set_route_override(self, ticket_id: int, profile: str | None, reason: str | None) -> None:
+        self.db.execute("UPDATE tickets SET route_override=?, route_override_reason=? WHERE id=?",
+                        (profile, reason, ticket_id))

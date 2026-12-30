@@ -150,8 +150,10 @@ def test_tickets_run_one_at_a_time_in_order_each_building_on_the_last(live, engi
     kinds = [e["kind"] for e in live.get(f"/api/features/{fid}/events").json()]
     assert kinds.count("ticket.started") == 3 and kinds.count("ticket.completed") == 3
     runs = [r for r in live.get(f"/api/features/{fid}/runs").json() if r["role"] == "developer"]
-    assert [r["profile"] for r in runs] == ["omp"] * 3 and all(r["status"] == "finished" for r in runs)
-    assert "interim" in runs[0]["route_reason"]
+    # routing: ticket 1 (code, unsure) and ticket 2 (code, risk: data) -> Claude Code; ticket 3 (writing) -> omp
+    assert [r["profile"] for r in runs] == ["claude-code", "claude-code", "omp"]
+    assert all(r["status"] == "finished" for r in runs)
+    assert "unsure" in runs[0]["route_reason"] and "risky change (data)" in runs[1]["route_reason"]
     log = sh("git", "log", "--format=%s", cwd=os.path.join(live.app.state.runner._feature_dir(fid), "repo"))
     assert log.splitlines()[:3] == ["ticket 3", "ticket 2", "ticket 1"]
 
@@ -177,7 +179,7 @@ def test_the_ticket_prompt_carries_the_work_the_commands_and_the_no_push_rule(li
     prompt = next(c[3] for c in engine.calls if c[0] == "start" and c[2].endswith("ticket-1") and "Developer" in c[3])
     assert "Walking skeleton" in prompt and "The page loads" in prompt and "npm test" in prompt
     assert "Do NOT push" in prompt and "## Problem Statement" in prompt
-    assert next(c for c in engine.calls if c[0] == "start" and "Developer" in c[3])[1].value == "omp"
+    assert next(c for c in engine.calls if c[0] == "start" and "Developer" in c[3])[1].value == "claude-code"
 
 
 def test_the_ticket_clone_holds_no_credentials(live_settings, product_url, tmp_path):

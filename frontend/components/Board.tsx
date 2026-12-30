@@ -69,6 +69,7 @@ export default function Board() {
                 </Link>
                 <span className="tags">
                   <span className="tag">{t.kind}</span>
+                  {t.route_profile && <span className="tag agent">{t.route_profile}</span>}
                   {t.risk !== "none" && <span className="tag risk">risk: {t.risk}</span>}
                   {t.blocked_by.length > 0 && <span className="tag">after {t.blocked_by.join(", ")}</span>}
                 </span>

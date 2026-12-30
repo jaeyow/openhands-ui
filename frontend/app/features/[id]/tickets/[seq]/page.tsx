@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, Proof, Ticket } from "@/lib/api";
+import RouteControl from "@/components/RouteControl";
 import TextProof from "@/components/TextProof";
 
 const STAGE: Record<string, string> = {
@@ -51,7 +52,8 @@ export default function TicketPage() {
             {ticket.risk !== "none" && <span className="tag risk">risk: {ticket.risk}</span>}
             {ticket.blocked_by.length > 0 && <span className="tag">after {ticket.blocked_by.join(", ")}</span>}
           </p>
-          {ticket.route_profile && <p className="meta">Developer: {ticket.route_profile}. {ticket.route_reason}</p>}
+          <p className="meta">Size: {ticket.size} · Clarity: {ticket.clarity}</p>
+          <RouteControl key={`${ticket.route_override}-${ticket.route_profile}`} featureId={Number(id)} ticket={ticket} />
         </section>
       )}
 
