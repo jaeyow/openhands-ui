@@ -5,7 +5,7 @@ export type Spec = { id: number; feature_id: number; version: number; title: str
 export type NeedsYou = { feature_id: number; title: string; kind: string; step: string; summary: string; attention: string | null };
 export type PlannedTicket = { seq: number; title: string; blocked_by: number[]; kind: string; risk: string; what_to_build: string; acceptance: string[] };
 export type TicketSet = { id: number; version: number; status: string; tickets: PlannedTicket[] };
-export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null; route_override: string | null; route_override_reason: string | null; size: string; clarity: string; system: string | null };
+export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null; route_override: string | null; route_override_reason: string | null; size: string; clarity: string; system: string | null; source: string | null };
 export type ProofItem = { id: number; kind: "screenshot" | "report" | "log" | "test_output"; name: string; url: string };
 export type Proof = {
   ticket: { seq: number; title: string; stage: string };
@@ -49,6 +49,9 @@ const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
 export const api = {
+  importTickets: (folder: string, title: string) =>
+    post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),
+  startImported: (id: number) => post(`/api/features/${id}/start`).then((r) => json<Feature>(r)),
   backups: () => fetch("/api/backups", { cache: "no-store" }).then((r) => json<{ status: BackupStatus }>(r)),
   backupNow: () => post("/api/backups/run").then((r) => (r.ok ? undefined : json<never>(r))),
   pr: (id: number) => fetch(`/api/features/${id}/pr`, { cache: "no-store" }).then((r) => json<PrSummary>(r)),

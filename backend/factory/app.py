@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
-from . import retention
+from . import importer, retention
 from .backup import Backup, BackupError
 from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
@@ -39,6 +39,11 @@ class NewFeature(BaseModel):
 
 class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
+
+
+class ImportRequest(BaseModel):
+    folder: str = Field(min_length=1, max_length=300)
+    title: str | None = Field(default=None, max_length=200)
 
 
 class Abandon(BaseModel):
@@ -516,6 +521,18 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
+
+    # --- importing ticket files ---------------------------------------------------------------------
+    @app.post("/api/import/tickets")
+    async def import_tickets(body: ImportRequest):
+        try:
+            return importer.import_folder(store, settings.import_root, body.folder, body.title)
+        except importer.ImportError_ as exc:
+            raise HTTPException(400, str(exc))
+
+    @app.post("/api/features/{feature_id}/start")
+    async def start_imported(feature_id: int):
+        return await _control(feature_id, runner.start_imported(feature_id))
 
     # --- backups ---------------------------------------------------------------------------------
     @app.get("/api/backups")

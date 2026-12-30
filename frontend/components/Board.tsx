@@ -25,7 +25,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export default function Board() {
-  const { selected } = useFactory();
+  const { selected, refresh } = useFactory();
   const featureId = selected?.id ?? null;
   const [loaded, setLoaded] = useState<{ id: number | null; tickets: Ticket[] }>({ id: null, tickets: [] });
   const tickets = loaded.id === featureId ? loaded.tickets : [];
@@ -69,6 +69,14 @@ export default function Board() {
           The Spec is waiting for your decision. Review it →
         </Link>
       )}
+      {selected?.step === "imported" && (
+        <p className="banner" role="status">
+          These tickets were imported from files. Nothing runs until you start it.{" "}
+          <button type="button" className="inline" onClick={async () => { await api.startImported(selected.id); await refresh(); }}>
+            Start building
+          </button>
+        </p>
+      )}
       {selected?.step === "pr_review" && (
         <Link className="banner" href={`/features/${selected.id}/pr`}>
           The pull request is ready for your review. Review it →
@@ -93,6 +101,7 @@ export default function Board() {
                 </Link>
                 <span className="tags">
                   <span className="tag">{t.kind}</span>
+                  {t.source && <span className="tag imported">imported</span>}
                   {t.route_profile && <span className="tag agent">{t.route_profile}</span>}
                   {t.risk !== "none" && <span className="tag risk">risk: {t.risk}</span>}
                   {t.blocked_by.length > 0 && <span className="tag">after {t.blocked_by.join(", ")}</span>}

@@ -62,6 +62,7 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
     <FactoryContext.Provider value={{ features, needsYou, selected, select, refresh }}>
       <header className="topbar">
         <h1><Link href="/">Software Factory</Link></h1>
+        <Link className="navlink" href="/import">Import</Link>
         {needsYou.length > 0 && (
           <Link
             className="needs-you"

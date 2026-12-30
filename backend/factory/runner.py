@@ -1085,3 +1085,14 @@ class Runner:
         self._store.set_step(feature_id, "tickets_drafting", "active")
         self._store.add_event("feature.replan", "owner", {}, feature_id=feature_id)
         await relay(feature_id, att["message"])
+
+    async def start_imported(self, feature_id: int) -> None:
+        """The Owner starts building an imported feature: from now on the worker takes its tickets in order."""
+        feature = self._store.get_feature(feature_id)
+        if feature["step"] != "imported":
+            raise ValueError("This feature was not imported, or it has already been started.")
+        if not self._store.list_tickets(feature_id):
+            raise ValueError("There are no tickets to build.")
+        self._store.set_step(feature_id, "building", "active")
+        self._store.mark_tick(feature_id, self.clock().isoformat())
+        self._store.add_event("import.started", "owner", {}, feature_id=feature_id)

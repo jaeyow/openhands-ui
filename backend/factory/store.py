@@ -410,3 +410,31 @@ class Store:
             " (SELECT CAST(substr(reason, 9) AS INTEGER) FROM backups WHERE status='ok' AND reason LIKE 'feature:%')"
             " ORDER BY id")
         return [self._feature(r) for r in rows]
+
+    # --- imported tickets -------------------------------------------------------------------
+    def feature_by_source(self, source: str) -> dict | None:
+        r = self.db.one("SELECT * FROM features WHERE source=?", (source,))
+        return self._feature(r) if r else None
+
+    def create_imported_feature(self, title: str, source: str) -> dict:
+        fid = self.db.execute("INSERT INTO features (title, step, source) VALUES (?,'imported',?)",
+                              (self._redactor.redact(title), source)).lastrowid
+        self.add_event("feature.created", "owner", {"title": title, "imported": True}, feature_id=fid)
+        return self.get_feature(fid)
+
+    def create_imported_ticket(self, feature_id: int, t) -> None:
+        self.db.execute(
+            "INSERT INTO tickets (feature_id, seq, title, body, blocked_by, acceptance, source) VALUES (?,?,?,?,?,?,?)",
+            (feature_id, t.seq, self._redactor.redact(t.title), self._redactor.redact(t.body), json.dumps(t.blocked_by),
+             self._redactor.redact(json.dumps(t.acceptance)), t.source))
+
+    def update_imported_ticket(self, row: dict, t) -> bool:
+        """Refresh a card from its file. Never touches its stage. Returns whether anything changed."""
+        new = (t.title, t.body, t.blocked_by, t.acceptance)
+        if (row["title"], row["body"], row["blocked_by"], row["acceptance"]) == new:
+            return False
+        self.db.execute("UPDATE tickets SET title=?, body=?, blocked_by=?, acceptance=?, source=?,"
+                        " updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                        (self._redactor.redact(t.title), self._redactor.redact(t.body), json.dumps(t.blocked_by),
+                         self._redactor.redact(json.dumps(t.acceptance)), t.source, row["id"]))
+        return True

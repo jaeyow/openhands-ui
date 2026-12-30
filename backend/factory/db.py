@@ -230,6 +230,11 @@ MIGRATIONS = [
     )
     BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
     """,
+    # 15: tickets and features that came from files (the importer)
+    """
+    ALTER TABLE tickets ADD COLUMN source TEXT;
+    ALTER TABLE features ADD COLUMN source TEXT;
+    """,
 ]
 
 

@@ -68,6 +68,8 @@ class Settings(BaseSettings):
     tailnet_name: str = ""                 # e.g. tail1234.ts.net
     tailscale_hostname: str = "factory"
 
+    import_root: str = "/imports"  # the importer reads ticket files only from below this folder
+
     # Backup: another machine over SSH ("user@host:/path") or a local folder. Empty = no backup (the app says so).
     backup_target: str = ""
     backup_ssh_key: str = ""               # path to a private key file (mounted into the container)

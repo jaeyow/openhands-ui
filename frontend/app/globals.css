@@ -166,3 +166,6 @@ th { background: #eef1f6; white-space: nowrap; }
 .content { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 
 .banner.backup { background: #ffe9b8; color: #7a4b00; font-weight: 500; }
+
+.navlink { margin-right: auto; margin-left: 12px; color: var(--accent); font-weight: 600; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+.tag.imported { background: #efe3ff; color: #50208a; }
