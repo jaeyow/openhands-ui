@@ -1,0 +1,3 @@
+CAP PANEL: Cap reached on ticket 1: 0.25 of 0.25 minutes for one agent run. Raise the cap to continue, retry the ticket from scratch, or abandon the feature.
+CANCELLED ticket 2 at 2026-12-30T13:20:09.371Z
+DONE at 2026-12-30T13:21:59.564Z feature 1 cap raises by the Owner: 14 cancelled: true

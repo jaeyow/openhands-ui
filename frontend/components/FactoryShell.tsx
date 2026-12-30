@@ -70,6 +70,7 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
             onClick={() => select(needsYou[0].feature_id)}
           >
             <span className="dot" aria-hidden /> Needs you · {needsYou.length}
+            {needsYou[0].summary && <span className="needs-summary">{needsYou[0].summary}</span>}
           </Link>
         )}
         <label className="picker">

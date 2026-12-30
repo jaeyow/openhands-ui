@@ -1,0 +1,35 @@
+# Real run: pause, caps, cancel, retry (from the factory's events)
+feature.pause_requested      x1
+feature.paused               x1
+feature.resumed              x1
+cap.hit                      x14
+cap.raised                   x14
+ticket.cancelled             x1
+ticket.retry                 x1
+ticket.completed             x2
+feature.built                x1
+first cap hit: {'cap': 'run_minutes', 'scope': 1, 'used': 0.25, 'limit': 0.25, 'unit': 'minutes for one agent run'}
+first raise  : {'cap': 'run_minutes', 'extra': 0.25, 'new_limit': 0.5}
+
+# final tickets
+# 1 completed omp 200 s active
+# 2 completed omp 99 s active
+
+# agent runs (role profile status active-seconds)
+None orchestrator claude-code finished 0 s
+1 developer omp finished 167 s
+1 reviewer claude-code finished 10 s
+1 verifier claude-code finished 14 s
+2 developer omp cancelled 10 s
+2 developer omp finished 55 s
+2 reviewer claude-code finished 10 s
+2 verifier claude-code finished 14 s
+
+# product built by the agents
+6403fe3 Add 'Say hello' link to home page
+58d1c15 Add /greet page with render_greet and unit tests
+18fd970 Seed: tiny web app
+aeb71af Initial commit
+Ran 5 tests in 0.000s
+
+OK

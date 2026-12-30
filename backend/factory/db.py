@@ -142,6 +142,28 @@ MIGRATIONS = [
     ALTER TABLE tickets ADD COLUMN route_override TEXT;
     ALTER TABLE tickets ADD COLUMN route_override_reason TEXT;
     """,
+    # 8: pause state, attention (why the Owner is needed), ticket start time, raised caps
+    """
+    ALTER TABLE features ADD COLUMN pause_state TEXT;
+    ALTER TABLE features ADD COLUMN pause_seen_events INTEGER;
+    ALTER TABLE features ADD COLUMN pause_seen_at TEXT;
+    ALTER TABLE features ADD COLUMN attention TEXT;
+    ALTER TABLE tickets ADD COLUMN started_at TEXT;
+    CREATE TABLE cap_extra (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        ticket_id INTEGER REFERENCES tickets(id),
+        cap TEXT NOT NULL,
+        extra REAL NOT NULL,
+        ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
+    # 9: time caps count active working time, not time spent waiting for the Owner or paused
+    """
+    ALTER TABLE agent_runs ADD COLUMN active_seconds REAL NOT NULL DEFAULT 0;
+    ALTER TABLE tickets ADD COLUMN active_seconds REAL NOT NULL DEFAULT 0;
+    ALTER TABLE features ADD COLUMN last_tick_at TEXT;
+    """,
 ]
 
 

@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, Ticket } from "@/lib/api";
+import AttentionPanel from "./AttentionPanel";
+import ControlBar from "./ControlBar";
 import { useFactory } from "./FactoryShell";
 
 const COLUMNS = [
@@ -48,6 +50,8 @@ export default function Board() {
           <h2>No feature selected</h2>
         )}
       </div>
+      {selected && <AttentionPanel feature={selected} />}
+      {selected && <ControlBar feature={selected} tickets={tickets} />}
       {selected?.step === "spec_review" && (
         <Link className="banner" href={`/features/${selected.id}/spec`}>
           The Spec is waiting for your decision. Review it →

@@ -10,6 +10,7 @@ import os
 import shutil
 import uuid
 from datetime import datetime, timezone
+from typing import Callable
 
 from . import git
 from .actions import parse_reply
@@ -33,6 +34,7 @@ class Runner:
     def __init__(self, store: Store, engine: Engine, settings: Settings):
         self._store, self._engine, self._settings = store, engine, settings
         self._lock = asyncio.Lock()
+        self.clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # replaceable in tests
 
     # --- paths ---------------------------------------------------------------------------
     def _feature_dir(self, fid: int) -> str:
@@ -50,6 +52,11 @@ class Runner:
     # --- one pass ------------------------------------------------------------------------
     async def tick(self) -> None:
         async with self._lock:
+            for feature in self._store.features_pausing():
+                try:
+                    await self._settle_pause(feature)
+                except EngineError:
+                    pass  # try again on the next pass
             for feature in self._store.features_building():
                 try:
                     await self._step(feature)
@@ -61,6 +68,12 @@ class Runner:
         fid = feature["id"]
         tickets = self._store.list_tickets(fid)
         current = next((t for t in tickets if t["stage"] != "completed"), None)
+        if current is not None:
+            current = self._account_time(feature, current)
+            hit = self._caps_hit(feature, current)
+            if hit:
+                await self._cap_stop(feature, current, hit)
+                return
         if current is None:
             self._store.set_step(fid, "built", "active")
             self._store.add_event("feature.built", "factory", {"tickets": len(tickets)}, feature_id=fid)
@@ -92,6 +105,7 @@ class Runner:
         agent_run = self._store.create_agent_run(
             fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason)
         self._store.set_ticket_route(ticket["id"], profile.value, reason)
+        self._store.set_ticket_started(ticket["id"])
         self._store.set_ticket_stage(ticket["id"], "in_progress")
         self._event("ticket.started", "factory", feature, ticket, seq=seq, profile=profile.value,
                     reason=reason, run_id=run_id)
@@ -505,12 +519,15 @@ class Runner:
         self._event("ticket.completed", "factory", feature, ticket, seq=ticket["seq"])
 
     # --- stopping and retrying -----------------------------------------------------------
-    def _stop(self, fid: int, ticket: dict | None, reason: str) -> None:
+    def _stop(self, fid: int, ticket: dict | None, reason: str, attention: dict | None = None) -> None:
         self._store.add_event("ticket.failed", "factory", {"reason": reason}, feature_id=fid,
                               ticket_id=ticket["id"] if ticket else None)
         self._store.add_event("chat.error", "factory", {"text": (
             f"Ticket {ticket['seq']} stopped: {reason}" if ticket else f"Building stopped: {reason}")},
             feature_id=fid)
+        self._store.set_attention(fid, attention or {
+            "kind": "stopped", "ticket": ticket["seq"] if ticket else None, "message": reason,
+            "options": ["retry", "abandon"]})
         self._store.set_step(fid, "building", "waiting_on_me")
 
     async def retry(self, feature_id: int, seq: int) -> None:
@@ -527,5 +544,184 @@ class Runner:
             if run["status"] == "running":
                 self._store.set_run_status(run["id"], "abandoned")
         self._store.set_ticket_stage(ticket["id"], "todo")
+        self._store.mark_tick(feature_id, self.clock().isoformat())
+        self._store.set_attention(feature_id, None)
         self._store.set_step(feature_id, "building", "active")
         self._store.add_event("ticket.retry", "owner", {"seq": seq}, feature_id=feature_id, ticket_id=ticket["id"])
+
+    # --- caps ----------------------------------------------------------------------------
+    def _cap(self, feature_id: int, ticket_id: int | None, name: str, base: float) -> float:
+        return base + self._store.cap_extra(feature_id, ticket_id, name)
+
+    def _account_time(self, feature: dict, ticket: dict) -> dict:
+        """Add the time since the last pass to the ticket's (and open run's) working time.
+
+        Only passes where the feature is active reach here, and a long gap (paused, waiting for the
+        Owner, server down) counts for at most `max_active_step_seconds`, so waiting never uses up a Cap."""
+        now = self.clock()
+        last = self._store.last_tick(feature["id"])
+        gap = 0.0
+        if last:
+            gap = max(0.0, min((now - datetime.fromisoformat(last)).total_seconds(),
+                               self._settings.max_active_step_seconds))
+        run = self._store.open_run(ticket["id"]) if ticket["stage"] != "todo" else None
+        if gap and ticket["stage"] != "todo":
+            self._store.add_active_time(feature["id"], ticket["id"], run["id"] if run else None, gap, now.isoformat())
+        else:
+            self._store.mark_tick(feature["id"], now.isoformat())
+        return self._store.get_ticket(ticket["id"])
+
+    def _caps_hit(self, feature: dict, ticket: dict) -> dict | None:
+        """The first Cap this ticket or feature has reached, or None."""
+        s, fid, tid = self._settings, feature["id"], ticket["id"]
+        ticket_use = self._store.usage_totals(fid, tid)
+        qwen = {p.strip() for p in s.qwen_profiles.split(",")}
+        checks = [
+            ("ticket_cost_usd", tid, sum(u["cost"] for u in ticket_use.values()),
+             s.ticket_cost_cap_usd, "US dollars on this ticket"),
+            ("feature_cost_usd", None, sum(u["cost"] for u in self._store.usage_totals(fid).values()),
+             s.feature_cost_cap_usd, "US dollars on this feature"),
+            ("ticket_tokens_qwen", tid, sum(u["tokens"] for p, u in ticket_use.items() if p in qwen),
+             s.ticket_token_cap_qwen, "Qwen4 tokens on this ticket"),
+        ]
+        run = self._store.open_run(tid)
+        if run:
+            checks.append(("run_minutes", tid, self._store.get_agent_run(run["id"])["active_seconds"] / 60,
+                           s.run_time_cap_minutes, "minutes for one agent run"))
+        checks.append(("ticket_minutes", tid, ticket["active_seconds"] / 60,
+                       s.ticket_time_cap_minutes, "minutes on this ticket"))
+        for name, scope, used, base, unit in checks:
+            limit = self._cap(fid, scope, name, base)
+            if used > limit:
+                return {"cap": name, "scope": scope, "used": round(used, 2), "limit": limit, "unit": unit}
+        return None
+
+    async def _cap_stop(self, feature: dict, ticket: dict, hit: dict) -> None:
+        run = self._store.open_run(ticket["id"])
+        if run:
+            try:
+                await self._engine.interrupt(run["engine_run_id"])
+            except EngineError:
+                pass
+        preview = self._store.active_preview(ticket["id"])
+        if preview:
+            try:
+                await self._stop_preview(feature, ticket, preview)
+            except EngineError:
+                pass
+        message = (f"Cap reached on ticket {ticket['seq']}: {hit['used']} of {hit['limit']} {hit['unit']}. "
+                   "Raise the cap to continue, retry the ticket from scratch, or abandon the feature.")
+        self._event("cap.hit", "factory", feature, ticket, **hit)
+        self._stop(feature["id"], ticket, message, attention={
+            "kind": "cap", "ticket": ticket["seq"], "message": message, "cap": hit["cap"],
+            "scope": hit["scope"], "used": hit["used"], "limit": hit["limit"],
+            "options": ["raise", "retry", "abandon"]})
+
+    async def raise_cap(self, feature_id: int) -> None:
+        """Owner decision: allow another full allowance of the Cap that was hit, and carry on."""
+        feature = self._store.get_feature(feature_id)
+        att = feature["attention"]
+        if not att or att.get("kind") != "cap":
+            raise ValueError("No cap is waiting for your decision.")
+        ticket = next(t for t in self._store.list_tickets(feature_id) if t["seq"] == att["ticket"])
+        base = att["limit"] - self._store.cap_extra(feature_id, att["scope"], att["cap"])
+        self._store.add_cap_extra(feature_id, att["scope"], att["cap"], base)
+        run = self._store.open_run(ticket["id"])
+        if run:  # the agent was interrupted; carry on from where it stopped
+            info = await self._engine.get_run(run["engine_run_id"])
+            if info.status is RunStatus.PAUSED:
+                await self._engine.resume(run["engine_run_id"])
+        self._store.set_attention(feature_id, None)
+        self._store.mark_tick(feature_id, self.clock().isoformat())  # time spent waiting for the Owner is not working time
+        self._store.set_step(feature_id, "building", "active")
+        self._event("cap.raised", "owner", feature, ticket, cap=att["cap"], extra=base, new_limit=att["limit"] + base)
+
+    # --- pause, resume, cancel, abandon ------------------------------------------------------
+    def _current_ticket(self, feature_id: int) -> dict | None:
+        return next((t for t in self._store.list_tickets(feature_id) if t["stage"] != "completed"), None)
+
+    async def pause(self, feature_id: int) -> None:
+        feature = self._store.get_feature(feature_id)
+        if feature["step"] != "building" or feature["status"] != "active":
+            raise ValueError("Only a feature that is building can be paused.")
+        ticket = self._current_ticket(feature_id)
+        run = self._store.open_run(ticket["id"]) if ticket else None
+        self._store.set_status(feature_id, "paused")
+        if run:
+            await self._engine.pause(run["engine_run_id"])
+            self._store.set_pause(feature_id, "pausing")  # soft: settled once the agent goes quiet
+        else:
+            self._store.set_pause(feature_id, "paused")
+        self._store.add_event("feature.pause_requested", "owner", {}, feature_id=feature_id)
+
+    async def _settle_pause(self, feature: dict) -> None:
+        fid = feature["id"]
+        ticket = self._current_ticket(fid)
+        run = self._store.open_run(ticket["id"]) if ticket else None
+        if run is None:
+            self._store.set_pause(fid, "paused")
+            return
+        count = len(await self._engine.events(run["engine_run_id"]))
+        info = self._store.pause_info(fid)
+        now = self.clock()
+        if info["pause_seen_events"] != count:
+            self._store.set_pause(fid, "pausing", count, now.isoformat())
+        elif (now - datetime.fromisoformat(info["pause_seen_at"])).total_seconds() >= self._settings.pause_settle_seconds:
+            self._store.set_pause(fid, "paused")
+            self._store.add_event("feature.paused", "factory", {"events": count}, feature_id=fid)
+
+    async def resume(self, feature_id: int) -> None:
+        feature = self._store.get_feature(feature_id)
+        if feature["status"] != "paused":
+            raise ValueError("The feature is not paused.")
+        ticket = self._current_ticket(feature_id)
+        run = self._store.open_run(ticket["id"]) if ticket else None
+        if run:
+            info = await self._engine.get_run(run["engine_run_id"])
+            if info.status is RunStatus.PAUSED:  # still held; a finished run is simply collected by the next pass
+                await self._engine.resume(run["engine_run_id"])
+        self._store.set_pause(feature_id, None)
+        self._store.mark_tick(feature_id, self.clock().isoformat())  # the paused time is not working time
+        self._store.set_status(feature_id, "active")
+        self._store.add_event("feature.resumed", "owner", {}, feature_id=feature_id)
+
+    async def cancel_ticket(self, feature_id: int, seq: int) -> None:
+        feature = self._store.get_feature(feature_id)
+        ticket = next((t for t in self._store.list_tickets(feature_id) if t["seq"] == seq), None)
+        if (ticket is None or feature["step"] != "building" or ticket["stage"] in ("todo", "completed")
+                or feature["status"] == "abandoned"):
+            raise ValueError("That ticket is not running.")
+        await self._halt(feature, ticket, "cancelled")
+        self._event("ticket.cancelled", "owner", feature, ticket, seq=seq)
+        self._stop(feature_id, ticket, "You cancelled this ticket.", attention={
+            "kind": "cancelled", "ticket": seq, "message": f"You cancelled ticket {seq}. Retry it or abandon the feature.",
+            "options": ["retry", "abandon"]})
+        self._store.set_pause(feature_id, None)
+
+    async def _halt(self, feature: dict, ticket: dict, run_status: str) -> None:
+        """Stop the ticket's agent at once and shut down its Preview."""
+        run = self._store.open_run(ticket["id"])
+        if run:
+            try:
+                await self._engine.interrupt(run["engine_run_id"])
+            except EngineError:
+                pass
+            self._store.set_run_status(run["id"], run_status)
+        preview = self._store.active_preview(ticket["id"])
+        if preview:
+            try:
+                await self._stop_preview(feature, ticket, preview)
+            except EngineError:
+                pass
+
+    async def abandon(self, feature_id: int, reason: str) -> None:
+        feature = self._store.get_feature(feature_id)
+        if feature["status"] in ("abandoned", "completed"):
+            raise ValueError("The feature is already finished.")
+        ticket = self._current_ticket(feature_id)
+        if ticket and feature["step"] == "building":
+            await self._halt(feature, ticket, "abandoned")
+        self._store.set_attention(feature_id, None)
+        self._store.set_pause(feature_id, None)
+        self._store.set_status(feature_id, "abandoned")
+        self._store.add_event("feature.abandoned", "owner", {"reason": reason}, feature_id=feature_id)

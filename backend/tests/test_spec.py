@@ -42,7 +42,8 @@ def test_a_proposed_spec_waits_for_the_owner_and_needs_you_shows(client, engine)
     spec = client.get(f"/api/features/{fid}/spec").json()
     assert spec["version"] == 1 and spec["status"] == "pending" and spec["markdown"].startswith("## Problem")
     assert client.get("/api/needs-you").json() == [
-        {"feature_id": fid, "title": "dark mode", "kind": "spec", "step": "spec_review"}]
+        {"feature_id": fid, "title": "dark mode", "kind": "spec", "step": "spec_review",
+         "summary": "", "attention": None}]
     # the chat shows the sentence, never the Spec body
     assert chat["messages"][-1]["text"] == "I have drafted the Spec."
     assert "## Problem" not in str(chat)

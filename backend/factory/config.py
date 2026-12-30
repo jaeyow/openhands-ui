@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
     gate_command_timeout_seconds: int = 600
+    max_active_step_seconds: float = 60.0  # longest gap between passes that still counts as working time
+    pause_settle_seconds: float = 10.0  # a soft pause is settled once the agent has been quiet this long
+    qwen_profiles: str = "omp,default"  # profiles whose tokens (not money) are capped
     verifier_profile: str = "claude-code"
     preview_port_start: int = 3800
     preview_port_count: int = 50
@@ -48,8 +51,8 @@ class Settings(BaseSettings):
     workspaces_dir: str = "/workspaces"
     max_failed_rounds_primary: int = 2
     max_failed_rounds_escalated: int = 2
-    ticket_time_cap_minutes: int = 45
-    run_time_cap_minutes: int = 20
+    ticket_time_cap_minutes: float = 45
+    run_time_cap_minutes: float = 20
     ticket_token_cap_qwen: int = 2_000_000
     ticket_cost_cap_usd: float = 5.0
     feature_cost_cap_usd: float = 25.0

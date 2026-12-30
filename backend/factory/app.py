@@ -37,6 +37,10 @@ class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class Abandon(BaseModel):
+    reason: str = Field(default="", max_length=500)
+
+
 class RouteOverride(BaseModel):
     profile: Profile | None = None  # null clears the override
     reason: str = Field(default="", max_length=500)
@@ -283,6 +287,37 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             raise HTTPException(404, str(exc))
         return store.get_feature(feature_id)
 
+    # --- control: pause, resume, cancel, abandon, raise a cap ------------------------------------
+    async def _control(feature_id: int, action):
+        _feature(feature_id)
+        try:
+            await action
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        except EngineError as exc:
+            raise _translate(exc)
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/pause")
+    async def pause_feature(feature_id: int):
+        return await _control(feature_id, runner.pause(feature_id))
+
+    @app.post("/api/features/{feature_id}/resume")
+    async def resume_feature(feature_id: int):
+        return await _control(feature_id, runner.resume(feature_id))
+
+    @app.post("/api/features/{feature_id}/abandon")
+    async def abandon_feature(feature_id: int, body: Abandon):
+        return await _control(feature_id, runner.abandon(feature_id, body.reason))
+
+    @app.post("/api/features/{feature_id}/tickets/{seq}/cancel")
+    async def cancel_ticket(feature_id: int, seq: int):
+        return await _control(feature_id, runner.cancel_ticket(feature_id, seq))
+
+    @app.post("/api/features/{feature_id}/caps/raise")
+    async def raise_cap(feature_id: int):
+        return await _control(feature_id, runner.raise_cap(feature_id))
+
     @app.put("/api/features/{feature_id}/tickets/{seq}/route")
     async def set_route(feature_id: int, seq: int, body: RouteOverride):
         ticket = _ticket_by_seq(feature_id, seq)
@@ -341,7 +376,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def needs_you():
         kinds = {"spec_review": "spec", "tickets_review": "tickets"}
         return [{"feature_id": f["id"], "title": f["title"], "kind": kinds.get(f["step"], "attention"),
-                 "step": f["step"]} for f in store.features_waiting()]
+                 "step": f["step"], "summary": (f["attention"] or {}).get("message", ""),
+                 "attention": (f["attention"] or {}).get("kind")} for f in store.features_waiting()]
 
     @app.get("/api/features/{feature_id}/runs")
     async def get_runs(feature_id: int):

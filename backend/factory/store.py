@@ -46,12 +46,20 @@ class Store:
         self.add_event("feature.created", "owner", {"title": title}, feature_id=fid)
         return self.get_feature(fid)
 
+    @staticmethod
+    def _feature(r) -> dict:
+        d = dict(r)
+        d["attention"] = json.loads(d["attention"]) if d.get("attention") else None
+        for internal in ("pause_seen_events", "pause_seen_at"):
+            d.pop(internal, None)
+        return d
+
     def get_feature(self, feature_id: int) -> dict | None:
         r = self.db.one("SELECT * FROM features WHERE id=?", (feature_id,))
-        return dict(r) if r else None
+        return self._feature(r) if r else None
 
     def list_features(self) -> list[dict]:
-        return [dict(r) for r in self.db.query("SELECT * FROM features ORDER BY id DESC")]
+        return [self._feature(r) for r in self.db.query("SELECT * FROM features ORDER BY id DESC")]
 
     def touch_feature(self, feature_id: int) -> None:
         self.db.execute(
@@ -123,7 +131,7 @@ class Store:
                         (feature_id, kind, decision, self._redactor.redact(reason)))
 
     def features_waiting(self) -> list[dict]:
-        return [dict(r) for r in self.db.query(
+        return [self._feature(r) for r in self.db.query(
             "SELECT * FROM features WHERE status='waiting_on_me' ORDER BY updated_at")]
 
     # --- ticket sets and tickets ---------------------------------------------------------
@@ -239,3 +247,66 @@ class Store:
     def set_route_override(self, ticket_id: int, profile: str | None, reason: str | None) -> None:
         self.db.execute("UPDATE tickets SET route_override=?, route_override_reason=? WHERE id=?",
                         (profile, reason, ticket_id))
+
+    # --- control: pause, attention, caps ---------------------------------------------------
+    def set_status(self, feature_id: int, status: str) -> None:
+        self.db.execute(
+            "UPDATE features SET status=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (status, feature_id))
+
+    def set_attention(self, feature_id: int, attention: dict | None) -> None:
+        self.db.execute("UPDATE features SET attention=? WHERE id=?",
+                        (json.dumps(attention) if attention else None, feature_id))
+
+    def set_pause(self, feature_id: int, state: str | None, seen_events: int | None = None,
+                  seen_at: str | None = None) -> None:
+        self.db.execute("UPDATE features SET pause_state=?, pause_seen_events=?, pause_seen_at=? WHERE id=?",
+                        (state, seen_events, seen_at, feature_id))
+
+    def pause_info(self, feature_id: int) -> dict:
+        r = self.db.one("SELECT pause_state, pause_seen_events, pause_seen_at FROM features WHERE id=?", (feature_id,))
+        return dict(r)
+
+    def features_pausing(self) -> list[dict]:
+        return [self._feature(r) for r in self.db.query(
+            "SELECT * FROM features WHERE status='paused' AND pause_state='pausing' ORDER BY id")]
+
+    def set_ticket_started(self, ticket_id: int) -> None:
+        self.db.execute("UPDATE tickets SET started_at=COALESCE(started_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')) WHERE id=?",
+                        (ticket_id,))
+
+    def open_run(self, ticket_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM agent_runs WHERE ticket_id=? AND status='running' ORDER BY id DESC LIMIT 1",
+                        (ticket_id,))
+        return dict(r) if r else None
+
+    def cap_extra(self, feature_id: int, ticket_id: int | None, cap: str) -> float:
+        sql = "SELECT COALESCE(SUM(extra),0) x FROM cap_extra WHERE feature_id=? AND cap=? AND "
+        if ticket_id is None:
+            return self.db.one(sql + "ticket_id IS NULL", (feature_id, cap))["x"]
+        return self.db.one(sql + "ticket_id=?", (feature_id, cap, ticket_id))["x"]
+
+    def add_cap_extra(self, feature_id: int, ticket_id: int | None, cap: str, extra: float) -> None:
+        self.db.execute("INSERT INTO cap_extra (feature_id, ticket_id, cap, extra) VALUES (?,?,?,?)",
+                        (feature_id, ticket_id, cap, extra))
+
+    def usage_totals(self, feature_id: int, ticket_id: int | None = None) -> dict:
+        sql = ("SELECT profile, SUM(prompt_tokens+completion_tokens+cache_read_tokens+cache_write_tokens) tokens,"
+               " SUM(cost_usd) cost FROM agent_runs WHERE feature_id=?")
+        params: list = [feature_id]
+        if ticket_id is not None:
+            sql, params = sql + " AND ticket_id=?", params + [ticket_id]
+        rows = self.db.query(sql + " GROUP BY profile", tuple(params))
+        return {r["profile"]: {"tokens": r["tokens"] or 0, "cost": r["cost"] or 0.0} for r in rows}
+
+    def last_tick(self, feature_id: int) -> str | None:
+        return self.db.one("SELECT last_tick_at FROM features WHERE id=?", (feature_id,))["last_tick_at"]
+
+    def add_active_time(self, feature_id: int, ticket_id: int, run_id: int | None, seconds: float, now_iso: str) -> None:
+        if run_id is not None:
+            self.db.execute("UPDATE agent_runs SET active_seconds=active_seconds+? WHERE id=?", (seconds, run_id))
+        self.db.execute("UPDATE tickets SET active_seconds=active_seconds+? WHERE id=?", (seconds, ticket_id))
+        self.db.execute("UPDATE features SET last_tick_at=? WHERE id=?", (now_iso, feature_id))
+
+    def mark_tick(self, feature_id: int, now_iso: str) -> None:
+        self.db.execute("UPDATE features SET last_tick_at=? WHERE id=?", (now_iso, feature_id))
