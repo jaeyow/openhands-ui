@@ -110,7 +110,7 @@ def test_approval_creates_the_tickets_in_to_do_in_order_and_nothing_runs(client,
     assert tickets[1]["risk"] == "data" and tickets[2]["kind"] == "writing"
     assert tickets[0]["acceptance"] == ["The page loads", "A test covers it"]
     f = feature(client, fid)
-    assert (f["step"], f["status"]) == ("tickets_approved", "active")
+    assert (f["step"], f["status"]) == ("building", "active")
     assert len(engine.runs) == runs_before  # no agent was started for any ticket
     assert client.get("/api/needs-you").json() == []
     assert client.post(f"/api/features/{fid}/ticket-set/approve").status_code == 409

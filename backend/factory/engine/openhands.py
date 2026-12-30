@@ -98,7 +98,8 @@ class OpenHandsEngine:
             raise EngineError(f"agent profile {name!r} is not configured on the agent server")
         return self._profile_ids[name]
 
-    async def start_run(self, profile: Profile, workspace_dir: str, prompt: str) -> str:
+    async def start_run(self, profile: Profile, workspace_dir: str, prompt: str,
+                        run_id: str | None = None) -> str:
         body: dict[str, Any] = {
             "workspace": {"working_dir": workspace_dir},
             "agent_profile_id": await self._profile_id(profile),
@@ -108,6 +109,8 @@ class OpenHandsEngine:
                 "run": True,
             },
         }
+        if run_id:
+            body["conversation_id"] = run_id
         if profile is Profile.CLAUDE_CODE:
             if not self._claude_token:
                 raise EngineError("no Claude Code token configured (FACTORY_CLAUDE_CODE_OAUTH_TOKEN)")

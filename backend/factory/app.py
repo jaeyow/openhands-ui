@@ -10,6 +10,7 @@ from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
+from .runner import Runner
 from .store import Store
 from .tickets_plan import parse_ticket_set
 
@@ -47,15 +48,26 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     secrets = [settings.claude_code_oauth_token.get_secret_value()]
     store = Store(Database(settings.database_path), Redactor(secrets))
     orchestrator = Orchestrator(store, engine, settings)
+    runner = Runner(store, engine, settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        worker = asyncio.create_task(orchestrator.run_forever(settings.engine_poll_seconds))
+        async def work():
+            while True:
+                for step in (orchestrator.sync, runner.tick):
+                    try:
+                        await step()
+                    except Exception:  # keep the worker alive; the next pass retries
+                        pass
+                await asyncio.sleep(settings.engine_poll_seconds)
+
+        worker = asyncio.create_task(work())
         yield
         worker.cancel()
 
     app = FastAPI(title="Software Factory", lifespan=lifespan)
     app.state.store = store
+    app.state.runner = runner
 
     @app.get("/api/health")
     async def health():
@@ -232,7 +244,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         store.create_tickets(feature_id, ts["id"], parse_ticket_set(ts["markdown"]))
         store.set_ticket_set_status(ts["id"], "approved")
         store.add_approval(feature_id, "tickets", "approved")
-        store.set_step(feature_id, "tickets_approved", "active")
+        store.set_step(feature_id, "building", "active")
         store.add_event("tickets.approved", "owner", {"version": ts["version"]}, feature_id=feature_id)
         return store.get_feature(feature_id)
 
@@ -250,6 +262,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             await orchestrator.tickets_sent_back(feature_id, body.reason)
         except EngineError:
             pass
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/tickets/{seq}/retry")
+    async def retry_ticket(feature_id: int, seq: int):
+        feature = _feature(feature_id)
+        if feature["step"] != "building" or feature["status"] != "waiting_on_me":
+            raise HTTPException(409, "Nothing is stopped on this feature.")
+        try:
+            await runner.retry(feature_id, seq)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc))
         return store.get_feature(feature_id)
 
     @app.get("/api/features/{feature_id}/tickets")

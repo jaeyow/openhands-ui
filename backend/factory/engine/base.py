@@ -70,9 +70,12 @@ class Engine(Protocol):
     async def ping(self) -> bool: ...
 
     async def start_run(
-        self, profile: Profile, workspace_dir: str, prompt: str
+        self, profile: Profile, workspace_dir: str, prompt: str, run_id: str | None = None
     ) -> str:
-        """Start a run that begins working on `prompt` in `workspace_dir`; return its run id."""
+        """Start a run working on `prompt` in `workspace_dir`; return its run id.
+
+        Pass `run_id` (a UUID the caller generated and stored first) so that a crash between
+        starting the run and recording it cannot lead to a duplicate run."""
 
     async def get_run(self, run_id: str) -> RunInfo: ...
 

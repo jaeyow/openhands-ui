@@ -156,3 +156,31 @@ class Store:
     def list_tickets(self, feature_id: int) -> list[dict]:
         return [self._ticket(r) for r in self.db.query(
             "SELECT * FROM tickets WHERE feature_id=? ORDER BY seq", (feature_id,))]
+
+    def get_ticket(self, ticket_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM tickets WHERE id=?", (ticket_id,))
+        return self._ticket(r) if r else None
+
+    def set_ticket_stage(self, ticket_id: int, stage: str) -> None:
+        self.db.execute(
+            "UPDATE tickets SET stage=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (stage, ticket_id))
+
+    def set_ticket_route(self, ticket_id: int, profile: str, reason: str) -> None:
+        self.db.execute("UPDATE tickets SET route_profile=?, route_reason=? WHERE id=?",
+                        (profile, reason, ticket_id))
+
+    def features_building(self) -> list[dict]:
+        return [dict(r) for r in self.db.query(
+            "SELECT * FROM features WHERE step='building' AND status='active' ORDER BY id")]
+
+    def ticket_runs(self, ticket_id: int, role: str | None = None) -> list[dict]:
+        sql, params = "SELECT * FROM agent_runs WHERE ticket_id=?", [ticket_id]
+        if role:
+            sql, params = sql + " AND role=?", params + [role]
+        return [dict(r) for r in self.db.query(sql + " ORDER BY id", tuple(params))]
+
+    def approved_spec(self, feature_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM specs WHERE feature_id=? AND status='approved' ORDER BY version DESC LIMIT 1",
+                        (feature_id,))
+        return dict(r) if r else None

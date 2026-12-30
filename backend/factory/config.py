@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     # Product the factory builds
     product_repo: str = Field(description="owner/name of the product repository")
     product_branch: str = "main"
+    product_clone_url: str = ""  # default: https://github.com/<product_repo>.git
+    github_token: SecretStr = SecretStr("")  # held by the factory only, never given to agents
     build_command: str
     test_command: str
     run_command: str
@@ -29,6 +31,7 @@ class Settings(BaseSettings):
     agent_server_url: str
     qwen_endpoint: str = "http://host.docker.internal:8888/v1"
     orchestrator_profile: str = "claude-code"
+    developer_profile: str = "omp"  # interim fixed choice; routing arrives in ticket 09
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
 

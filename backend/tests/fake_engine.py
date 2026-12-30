@@ -31,13 +31,16 @@ class FakeEngine:
     async def ping(self) -> bool:
         return self.reachable
 
-    async def start_run(self, profile: Profile, workspace_dir: str, prompt: str) -> str:
+    async def start_run(self, profile: Profile, workspace_dir: str, prompt: str,
+                        run_id: str | None = None) -> str:
         if not self.reachable:
             raise EngineError("agent server unreachable")
-        run_id = f"run-{next(self._ids)}"
+        run_id = run_id or f"run-{next(self._ids)}"
+        if run_id in self.runs:
+            return run_id  # starting the same run id twice is a no-op, like the real server
         self.calls.append(("start", profile, workspace_dir, prompt))
         self.runs[run_id] = dict(
-            status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0,
+            status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0, workspace=workspace_dir,
             events=[EngineEvent("e1", "MessageEvent", "t0", "user", f"user: {prompt}")],
         )
         return run_id
