@@ -102,5 +102,11 @@ class Engine(Protocol):
     async def execute(self, workspace_dir: str, command: str, timeout_seconds: int) -> CommandResult:
         """Run a shell command inside the sandbox, in `workspace_dir`. Never runs on the factory host."""
 
+    async def start_background(self, workspace_dir: str, command: str) -> str:
+        """Start a long-running process in the sandbox (a Preview). Returns a handle."""
+
+    async def stop_background(self, handle: str) -> str:
+        """Stop it and return everything it printed."""
+
     async def resume(self, run_id: str) -> None:
         """Continue a paused or interrupted run. Raises EngineBusy only if it still will not resume."""

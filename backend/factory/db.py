@@ -114,6 +114,27 @@ MIGRATIONS = [
     """
     ALTER TABLE agent_runs ADD COLUMN feedback_baseline INTEGER;
     """,
+    # 6: server previews and proof
+    """
+    CREATE TABLE previews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+        port INTEGER NOT NULL,
+        handle TEXT,
+        status TEXT NOT NULL DEFAULT 'starting' CHECK (status IN ('starting','running','ready','stopped')),
+        started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        stopped_at TEXT
+    );
+    CREATE TABLE proofs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+        kind TEXT NOT NULL CHECK (kind IN ('screenshot','report','log','test_output')),
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
 ]
 
 

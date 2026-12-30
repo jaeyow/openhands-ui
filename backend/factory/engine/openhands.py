@@ -1,4 +1,5 @@
 """OpenHands agent server adapter over plain REST (verified against server 1.73.1)."""
+import asyncio
 from typing import Any
 
 import httpx
@@ -174,3 +175,21 @@ class OpenHandsEngine:
         output = (d.get("stdout") or "") + (d.get("stderr") or "")
         # The server reports a timed-out command as exit code -1 with no output.
         return CommandResult(-1 if code is None else code, output, timed_out=code in (None, -1))
+
+    async def start_background(self, workspace_dir: str, command: str) -> str:
+        d = await self._req("POST", "/api/bash/start_bash_command",
+                            json={"command": command, "cwd": workspace_dir, "timeout": 24 * 3600})
+        return d["id"]
+
+    async def stop_background(self, handle: str) -> str:
+        """The agent server reports a process's output once it has stopped."""
+        await self._req("POST", f"/api/bash/bash_commands/{handle}/stop")
+        out = ""
+        for _ in range(10):
+            d = await self._req("GET", "/api/bash/bash_events/search",
+                                params={"command_id__eq": handle, "limit": 100})
+            out = "".join((e.get("stdout") or "") + (e.get("stderr") or "") for e in d["items"])
+            if d["items"]:
+                break
+            await asyncio.sleep(0.3)
+        return out

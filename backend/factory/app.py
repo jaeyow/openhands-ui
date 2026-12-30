@@ -2,7 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 
+import os
+
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
@@ -279,6 +282,41 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def list_tickets(feature_id: int):
         _feature(feature_id)
         return store.list_tickets(feature_id)
+
+    # --- proof ---------------------------------------------------------------------------------
+    def _ticket_by_seq(feature_id: int, seq: int) -> dict:
+        _feature(feature_id)
+        ticket = next((t for t in store.list_tickets(feature_id) if t["seq"] == seq), None)
+        if ticket is None:
+            raise HTTPException(404, "no such ticket")
+        return ticket
+
+    @app.get("/api/features/{feature_id}/tickets/{seq}/proof")
+    async def get_proof(feature_id: int, seq: int):
+        ticket = _ticket_by_seq(feature_id, seq)
+        preview = store.latest_preview(ticket["id"])
+        verdicts = [e for e in store.list_events(feature_id, ("ticket.verified",)) if e["ticket_id"] == ticket["id"]]
+        return {
+            "ticket": {"seq": ticket["seq"], "title": ticket["title"], "stage": ticket["stage"]},
+            "preview": preview and {
+                "status": preview["status"], "port": preview["port"],
+                "url": settings.preview_public_url_template.format(port=preview["port"])},
+            "verdict": verdicts[-1]["data"] if verdicts else None,
+            "items": [{"id": p["id"], "kind": p["kind"], "name": p["name"], "url": f"/api/proof/{p['id']}/file"}
+                      for p in store.list_proofs(ticket["id"])],
+        }
+
+    @app.get("/api/proof/{proof_id}/file")
+    async def get_proof_file(proof_id: int):
+        proof = store.get_proof(proof_id)
+        root = os.path.realpath(settings.workspaces_dir)
+        path = os.path.realpath(proof["path"]) if proof else ""
+        if not proof or not path.startswith(root + os.sep) or not os.path.isfile(path):
+            raise HTTPException(404, "no such proof file")
+        if proof["kind"] == "screenshot":
+            return FileResponse(path)
+        with open(path, errors="replace") as f:  # text proof is redacted again on the way out
+            return PlainTextResponse(store.redact(f.read()))
 
     @app.get("/api/needs-you")
     async def needs_you():

@@ -64,7 +64,9 @@ export default function Board() {
             <h3>{label} <span className="count">{tickets.filter((t) => t.stage === key).length}</span></h3>
             {tickets.filter((t) => t.stage === key).map((t) => (
               <article key={t.id} className="card">
-                <strong>#{t.seq} {t.title}</strong>
+                <Link className="card-link" href={`/features/${selected?.id}/tickets/${t.seq}`}>
+                  <strong>#{t.seq} {t.title}</strong>
+                </Link>
                 <span className="tags">
                   <span className="tag">{t.kind}</span>
                   {t.risk !== "none" && <span className="tag risk">risk: {t.risk}</span>}

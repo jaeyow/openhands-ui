@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
     gate_command_timeout_seconds: int = 600
+    verifier_profile: str = "claude-code"
+    preview_port_start: int = 3800
+    preview_port_count: int = 50
+    preview_startup_timeout_seconds: int = 60
+    # How the Owner reaches a preview, e.g. https://factory.example.ts.net:{port}; the sandbox itself uses localhost.
+    preview_public_url_template: str = "http://localhost:{port}"
     reviewer_profile: str = "claude-code"
 
     # Storage and caps

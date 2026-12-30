@@ -1,6 +1,7 @@
 """The Ticket runner, with real git repositories and the real background worker; only the agent is faked."""
 import asyncio
 import os
+import re
 import subprocess
 import time
 
@@ -57,7 +58,8 @@ def wait_for(fn, what="condition", timeout=8.0):
 
 
 def runs_of(engine, role):
-    marker = {"developer": "You are the Developer", "reviewer": "You are the Reviewer"}[role]
+    marker = {"developer": "You are the Developer", "reviewer": "You are the Reviewer",
+              "verifier": "You are the Verifier"}[role]
     return {k: v for k, v in engine.runs.items() if v["prompt"].startswith(marker)}
 
 
@@ -90,6 +92,19 @@ def approved_feature(live, engine, tickets=GOOD):
     wait_for(lambda: live.get(f"/api/features/{fid}").json()["step"] == "tickets_review", "tickets proposed")
     assert live.post(f"/api/features/{fid}/ticket-set/approve").status_code == 200
     return fid
+
+
+def verify(engine, verdict="pass", notes="all criteria met", shots=("home.png",), already=()):
+    """Do what a Verifier agent does: save evidence in the proof folder, then give a verdict."""
+    run = next_run(engine, "verifier", already)
+    proof_dir = re.search(r"Save evidence in (\S+)/ :", engine.runs[run]["prompt"]).group(1)
+    for name in shots:
+        with open(os.path.join(proof_dir, name), "wb") as f:
+            f.write(b"\x89PNG fake screenshot " + name.encode())
+    with open(os.path.join(proof_dir, "report.md"), "w") as f:
+        f.write("- criterion 1: PASS\n")
+    engine.finish(run, f'Verified.\n<factory-action name="verify_verdict" verdict="{verdict}">{notes}</factory-action>')
+    return run
 
 
 def play_developer(engine, run_id, filename, message="add file", commit=True):
@@ -125,6 +140,8 @@ def test_tickets_run_one_at_a_time_in_order_each_building_on_the_last(live, engi
         wait_for(lambda: stages(live, fid)[seq - 1] == "reviewing", f"ticket {seq} reviewing")
         review(engine, already=reviewed)
         reviewed.append(next(iter(k for k in runs_of(engine, "reviewer") if k not in reviewed)))
+        wait_for(lambda: stages(live, fid)[seq - 1] == "verifying", f"ticket {seq} verifying")
+        verify(engine, already=list(runs_of(engine, "verifier")))
         wait_for(lambda: stages(live, fid)[seq - 1] == "completed", f"ticket {seq} completed")
     assert stages(live, fid) == ["completed"] * 3
     assert len(set(workspaces)) == 3  # a fresh clone per ticket
@@ -149,6 +166,7 @@ def test_the_build_needs_no_client_once_the_tickets_are_approved(live, engine):
         seen.append(run)
         play_developer(engine, run, f"f{seq}.txt", f"t{seq}")
         review(engine, already=list(runs_of(engine, "reviewer")))
+        verify(engine, already=list(runs_of(engine, "verifier")))
         wait_for(lambda: store.list_tickets(fid)[seq - 1]["stage"] == "completed", f"ticket {seq}")
     assert store.get_feature(fid)["step"] in ("building", "built")
 
@@ -211,6 +229,7 @@ def test_retry_starts_the_ticket_again_from_a_fresh_clone(live, engine):
     assert not os.path.exists(os.path.join(engine.runs[run2]["workspace"], "junk.txt"))
     play_developer(engine, run2, "good.txt", "second try")
     review(engine)
+    verify(engine)
     wait_for(lambda: stages(live, fid)[0] == "completed", "ticket 1 completed")
     assert live.post(f"/api/features/{fid}/tickets/1/retry").status_code == 409  # nothing stopped now
 

@@ -11,6 +11,9 @@ class Store:
         self.db = db
         self._redactor = redactor
 
+    def redact(self, text: str) -> str:
+        return self._redactor.redact(text)
+
     # --- events (append-only) -------------------------------------------------------------
     def add_event(self, kind: str, actor: str, data: dict[str, Any] | None = None,
                   feature_id: int | None = None, ticket_id: int | None = None) -> int:
@@ -196,3 +199,39 @@ class Store:
 
     def set_run_status(self, run_id: int, status: str) -> None:
         self.db.execute("UPDATE agent_runs SET status=? WHERE id=?", (status, run_id))
+
+    # --- previews and proof --------------------------------------------------------------
+    def create_preview(self, ticket_id: int, port: int) -> int:
+        return self.db.execute("INSERT INTO previews (ticket_id, port) VALUES (?,?)", (ticket_id, port)).lastrowid
+
+    def update_preview(self, preview_id: int, status: str, handle: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE previews SET status=?, handle=COALESCE(?, handle),"
+            " stopped_at=CASE WHEN ?='stopped' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE stopped_at END WHERE id=?",
+            (status, handle, status, preview_id))
+
+    def active_preview(self, ticket_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM previews WHERE ticket_id=? AND status!='stopped' ORDER BY id DESC LIMIT 1",
+                        (ticket_id,))
+        return dict(r) if r else None
+
+    def latest_preview(self, ticket_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM previews WHERE ticket_id=? ORDER BY id DESC LIMIT 1", (ticket_id,))
+        return dict(r) if r else None
+
+    def used_ports(self) -> set[int]:
+        return {r["port"] for r in self.db.query("SELECT port FROM previews WHERE status!='stopped'")}
+
+    def add_proof(self, feature_id: int, ticket_id: int, kind: str, name: str, path: str) -> int:
+        return self.db.execute("INSERT INTO proofs (feature_id, ticket_id, kind, name, path) VALUES (?,?,?,?,?)",
+                               (feature_id, ticket_id, kind, name, path)).lastrowid
+
+    def list_proofs(self, ticket_id: int) -> list[dict]:
+        return [dict(r) for r in self.db.query("SELECT * FROM proofs WHERE ticket_id=? ORDER BY id", (ticket_id,))]
+
+    def get_proof(self, proof_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM proofs WHERE id=?", (proof_id,))
+        return dict(r) if r else None
+
+    def clear_proofs(self, ticket_id: int) -> None:
+        self.db.execute("DELETE FROM proofs WHERE ticket_id=?", (ticket_id,))

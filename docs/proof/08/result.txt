@@ -1,0 +1,26 @@
+# Real run: Verifying (from the factory's events and runs)
+t1 REVIEWED approve
+t1 ticket.preview_started {'port': 3800, 'url': 'http://localhost:3800'}
+t1 ticket.preview_ready {'port': 3800, 'http_status': 200}
+t1 ticket.verify_started {'url': 'http://localhost:3800'}
+t1 ticket.preview_stopped {'port': 3800}
+t1 VERIFIED pass: /greet renders default, named, empty and HTML-escaped names correctly; unit tests (4) pass.
+t2 REVIEWED approve
+t2 ticket.preview_started {'port': 3800, 'url': 'http://localhost:3800'}
+t2 ticket.preview_ready {'port': 3800, 'http_status': 200}
+t2 ticket.verify_started {'url': 'http://localhost:3800'}
+t2 ticket.preview_stopped {'port': 3800}
+t2 VERIFIED pass: Home page serves the "Say hello" link to /greet, a unittest covers it, and all 5 tests pass.
+
+# proof items per ticket
+ticket 1 pass ['tests.txt', 'preview.log', 'ada.png', 'default.png', 'empty.png', 'escaped.png', 'report.md']
+ticket 2 pass ['tests.txt', 'preview.log', 'greet.png', 'home.png', 'report.md']
+
+# agent runs (role profile status tokens cost)
+orchestrator claude-code finished 100725 0.171
+developer omp finished 226971 0.0
+reviewer claude-code finished 79020 0.1189
+verifier claude-code finished 159697 0.1377
+developer omp finished 160529 0.0
+reviewer claude-code finished 77937 0.1151
+verifier claude-code finished 117805 0.1257

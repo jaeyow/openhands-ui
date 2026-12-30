@@ -10,6 +10,7 @@ class FakeEngine:
         self.runs: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.calls: list[tuple] = []
+        self.background: dict[str, dict] = {}
         self.commands: list[tuple[str, str]] = []  # (cwd, command) of everything executed
         self.command_script: list[tuple[str, CommandResult]] = []  # (substring, result), first match wins
         self.stale_after_message = False  # status keeps saying finished right after a message
@@ -91,7 +92,18 @@ class FakeEngine:
         for needle, result in self.command_script:
             if needle in command:
                 return result
+        if "curl" in command:  # the Preview readiness probe
+            return CommandResult(0, "200")
         return CommandResult(0, "ok")
 
     def script_command(self, needle: str, exit_code: int, output: str = "", timed_out: bool = False):
         self.command_script.append((needle, CommandResult(exit_code, output, timed_out)))
+
+    async def start_background(self, workspace_dir: str, command: str) -> str:
+        handle = f"bg-{len(self.background) + 1}"
+        self.background[handle] = dict(cwd=workspace_dir, command=command, running=True, log="server listening\n")
+        return handle
+
+    async def stop_background(self, handle: str) -> str:
+        self.background[handle]["running"] = False
+        return self.background[handle]["log"]

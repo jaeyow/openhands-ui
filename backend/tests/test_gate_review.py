@@ -4,7 +4,7 @@ import time
 
 from tests.test_runner import (
     approved_feature, dev_runs, live, live_settings, next_run, play_developer, product_url,
-    review, runs_of, sh, stages, wait_for,
+    review, runs_of, sh, stages, verify, wait_for,
 )
 
 ONE_TICKET = """### Ticket 1: Greeting
@@ -84,9 +84,11 @@ def test_the_reviewer_is_a_separate_agent_with_a_read_only_brief(live, engine):
     assert 'greet("x") returns "Hello, x!"' in prompt
     assert engine.runs[rev]["workspace"] == engine.runs[dev]["workspace"]
     review(engine)
+    wait_for(lambda: stages(live, fid) == ["verifying"], "verifying")
+    verify(engine)
     wait_for(lambda: stages(live, fid) == ["completed"], "completed")
     roles = [r["role"] for r in live.get(f"/api/features/{fid}/runs").json()]
-    assert roles.count("developer") == 1 and roles.count("reviewer") == 1
+    assert roles.count("developer") == 1 and roles.count("reviewer") == 1 and roles.count("verifier") == 1
 
 
 def test_requested_changes_go_back_to_the_developer_and_then_to_a_fresh_review(live, engine):
@@ -102,6 +104,7 @@ def test_requested_changes_go_back_to_the_developer_and_then_to_a_fresh_review(l
     wait_for(lambda: stages(live, fid) == ["reviewing"], "reviewing again")
     rev2 = review(engine, already=[rev1])
     assert rev2 != rev1  # a fresh Reviewer, not the old one
+    verify(engine)
     wait_for(lambda: stages(live, fid) == ["completed"], "completed")
     assert [e["data"]["verdict"] for e in events(live, fid, "ticket.reviewed")] == ["changes", "approve"]
 
@@ -141,6 +144,7 @@ def test_a_reviewer_that_changes_the_code_is_reverted(live, engine):
         f.write("# tampered\n")
     sh("git", "commit", "-qam", "reviewer commit", cwd=ws)  # and a commit
     engine.finish(rev, '<factory-action name="review_verdict" verdict="approve">fine</factory-action>')
+    verify(engine)
     wait_for(lambda: stages(live, fid) == ["completed"], "completed")
     assert not os.path.exists(os.path.join(ws, "sneaky.txt"))
     assert sh("git", "rev-parse", "HEAD", cwd=ws) == head
@@ -152,6 +156,7 @@ def test_gate_and_review_results_are_stored_and_visible_per_ticket(live, engine)
     fid, dev = start(live, engine)
     play_developer(engine, dev, "greet.py")
     review(engine, comments="good")
+    verify(engine)
     wait_for(lambda: stages(live, fid) == ["completed"], "completed")
     kinds = [e["kind"] for e in live.get(f"/api/features/{fid}/events").json()]
     for k in ("ticket.gate", "ticket.review_started", "ticket.reviewed", "ticket.integrated", "ticket.completed"):
