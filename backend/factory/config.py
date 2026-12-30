@@ -1,0 +1,85 @@
+"""Factory configuration.
+
+Values come from environment variables prefixed FACTORY_, optionally layered over a
+YAML file named by FACTORY_CONFIG_FILE. Environment wins over the file.
+"""
+import os
+from pathlib import Path
+
+import yaml
+from pydantic import Field, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigError(Exception):
+    """Raised with a human-readable message when configuration is invalid."""
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="FACTORY_", extra="ignore")
+
+    # Product the factory builds
+    product_repo: str = Field(description="owner/name of the product repository")
+    product_branch: str = "main"
+    build_command: str
+    test_command: str
+    run_command: str
+
+    # Agent engine and models
+    agent_server_url: str
+    qwen_endpoint: str = "http://host.docker.internal:8888/v1"
+    orchestrator_profile: str = "Claude-code"
+
+    # Storage and caps
+    database_path: str = "/data/factory.db"
+    workspaces_dir: str = "/workspaces"
+    max_failed_rounds_primary: int = 2
+    max_failed_rounds_escalated: int = 2
+    ticket_time_cap_minutes: int = 45
+    run_time_cap_minutes: int = 20
+    ticket_token_cap_qwen: int = 2_000_000
+    ticket_cost_cap_usd: float = 5.0
+    feature_cost_cap_usd: float = 25.0
+
+    # Backup and network (used by later tickets)
+    backup_target: str = ""
+    tailnet_name: str = ""
+
+
+def _file_values() -> dict:
+    path = os.environ.get("FACTORY_CONFIG_FILE")
+    if not path:
+        return {}
+    p = Path(path)
+    if not p.is_file():
+        raise ConfigError(f"FACTORY_CONFIG_FILE points to {path}, which does not exist")
+    data = yaml.safe_load(p.read_text()) or {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path} must contain a YAML mapping of setting names to values")
+    return data
+
+
+def load_settings() -> Settings:
+    """Load settings, turning validation errors into one clear message."""
+    file_values = _file_values()
+    # Environment overrides the file: pass file values as init kwargs only where env is unset.
+    kwargs = {k: v for k, v in file_values.items() if f"FACTORY_{k.upper()}" not in os.environ}
+    try:
+        return Settings(**kwargs)
+    except ValidationError as exc:
+        missing = [
+            f"FACTORY_{'.'.join(str(p) for p in e['loc']).upper()}"
+            for e in exc.errors()
+            if e["type"] == "missing"
+        ]
+        other = [
+            f"FACTORY_{'.'.join(str(p) for p in e['loc']).upper()}: {e['msg']}"
+            for e in exc.errors()
+            if e["type"] != "missing"
+        ]
+        parts = []
+        if missing:
+            parts.append("Missing required settings: " + ", ".join(missing))
+        if other:
+            parts.append("Invalid settings: " + "; ".join(other))
+        raise ConfigError(". ".join(parts)) from exc
