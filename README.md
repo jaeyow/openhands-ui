@@ -27,3 +27,20 @@ docker buildx build --platform linux/arm64,linux/amd64 ./backend
 docker buildx build --platform linux/arm64,linux/amd64 ./frontend
 ```
 (Building a non-native architecture needs QEMU emulation: `docker run --privileged --rm tonistiigi/binfmt --install all`.)
+
+## Crash and reboot recovery
+
+The factory is built so that killing it at any moment, or rebooting the server, loses and repeats nothing:
+
+- Compose restarts every service automatically (`restart: unless-stopped`); enable the Docker service at boot.
+- Every agent run is given an id that the factory chooses and stores, with its prompt, before the agent server is
+  asked to start it. After a crash, a run the server never heard of is started again with the same id; starting twice
+  with one id does nothing.
+- Messages to agents are recorded before they are sent and sent again only if the agent's history shows they never arrived.
+- Verdicts, failed rounds, escalations and integration are replay-safe: each is checked against the recorded events first.
+- Clones are made beside their final place and renamed in, so a half-made clone is never mistaken for a real one.
+- On start, the factory stops sandbox processes whose records are in doubt (previews) and forgets previews that died in a reboot.
+- An agent that is idle or paused while its feature is active (for example after the agent server restarted) is resumed after
+  `FACTORY_STALL_RESUME_SECONDS`; one that is "running" but silent for `FACTORY_STALL_SILENT_MINUTES` is interrupted and resumed.
+
+Tests: `backend/tests/test_crash_recovery.py` kills the factory at 33 different engine calls, before and after each.

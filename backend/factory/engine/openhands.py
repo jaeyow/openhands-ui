@@ -5,7 +5,7 @@ from typing import Any
 import httpx
 
 from .base import (
-    CommandResult, EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage,
+    CommandResult, EngineBusy, EngineError, EngineEvent, EngineNotFound, Profile, RunInfo, RunStatus, Usage,
 )
 
 _STATUS = {
@@ -77,6 +77,8 @@ class OpenHandsEngine:
             r = await self._client.request(method, f"{self._base}{path}", **kw)
         except httpx.HTTPError as exc:
             raise EngineError(f"agent server unreachable: {exc}") from exc
+        if r.status_code == 404:
+            raise EngineNotFound(f"{method} {path} -> 404")
         if r.status_code == 409:
             raise EngineBusy(r.text[:300])
         if r.status_code >= 400:
@@ -193,3 +195,15 @@ class OpenHandsEngine:
                 break
             await asyncio.sleep(0.3)
         return out
+
+    async def find_background(self, command_contains: str) -> list[str]:
+        found, page = [], None
+        while True:
+            params: dict[str, Any] = {"kind__eq": "BashCommand", "limit": 100}
+            if page:
+                params["page_id"] = page
+            d = await self._req("GET", "/api/bash/bash_events/search", params=params)
+            found += [e["id"] for e in d["items"] if command_contains in e.get("command", "")]
+            page = d.get("next_page_id")
+            if not page:
+                return found

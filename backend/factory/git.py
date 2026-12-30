@@ -1,6 +1,8 @@
 """Git operations. The factory's GitHub token is used here and nowhere an agent can see it."""
 import asyncio
+import os
 import re
+import shutil
 from urllib.parse import quote
 
 
@@ -36,10 +38,20 @@ async def clone_product(url: str, token: str, dest: str, branch: str) -> None:
     await run_git("remote", "set-url", "origin", url, cwd=dest)
 
 
+async def _fresh_partial(dest: str) -> str:
+    """A clone is built beside its final place and renamed in, so a crash never leaves half a clone there."""
+    partial = dest + ".partial"
+    if os.path.isdir(partial):
+        await asyncio.to_thread(shutil.rmtree, partial)
+    return partial
+
+
 async def prepare_feature_repo(url: str, token: str, dest: str, branch: str, feature_branch: str) -> None:
-    await clone_product(url, token, dest, branch)
-    await run_git("checkout", "-B", feature_branch, cwd=dest)
-    await _identity(dest)
+    partial = await _fresh_partial(dest)
+    await clone_product(url, token, partial, branch)
+    await run_git("checkout", "-B", feature_branch, cwd=partial)
+    await _identity(partial)
+    os.rename(partial, dest)
 
 
 async def _identity(repo: str) -> None:
@@ -49,9 +61,11 @@ async def _identity(repo: str) -> None:
 
 async def clone_for_ticket(feature_repo: str, dest: str, feature_branch: str, ticket_branch: str) -> None:
     """A fresh clone of the feature repo (holding earlier tickets' work); no remote credentials exist."""
-    await run_git("clone", "--branch", feature_branch, feature_repo, dest)
-    await run_git("checkout", "-b", ticket_branch, cwd=dest)
-    await _identity(dest)
+    partial = await _fresh_partial(dest)
+    await run_git("clone", "--branch", feature_branch, feature_repo, partial)
+    await run_git("checkout", "-b", ticket_branch, cwd=partial)
+    await _identity(partial)
+    os.rename(partial, dest)
 
 
 async def commits_ahead(repo: str, base_ref: str) -> list[str]:

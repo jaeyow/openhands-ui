@@ -15,7 +15,7 @@ from typing import Callable
 from . import git
 from .actions import parse_reply
 from .config import Settings
-from .engine import Engine, EngineError, Profile, RunStatus
+from .engine import Engine, EngineError, EngineNotFound, Profile, RunInfo, RunStatus, agent_replied
 from .routing import route_ticket
 from .store import Store
 
@@ -35,6 +35,7 @@ class Runner:
         self._store, self._engine, self._settings = store, engine, settings
         self._lock = asyncio.Lock()
         self.clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # replaceable in tests
+        self._watch_state: dict[str, tuple[str, int, datetime]] = {}  # run id -> (what, events, since)
 
     # --- paths ---------------------------------------------------------------------------
     def _feature_dir(self, fid: int) -> str:
@@ -103,6 +104,44 @@ class Runner:
         elif current["stage"] == "verifying":
             await self._check_verifier(feature, current)
 
+    async def _info(self, run: dict) -> RunInfo:
+        """The run's state. If the engine has never heard of it (a crash before it was started), start it
+        now with the same id and the stored prompt: starting twice with one id is a no-op."""
+        try:
+            return await self._engine.get_run(run["engine_run_id"])
+        except EngineNotFound:
+            if not run.get("prompt"):
+                raise
+            await self._engine.start_run(Profile(run["profile"]), run["workspace"], run["prompt"],
+                                         run_id=run["engine_run_id"])
+            return RunInfo(run["engine_run_id"], RunStatus.RUNNING)
+
+    async def _watch(self, feature: dict, ticket: dict, run: dict, info: RunInfo) -> None:
+        """An agent the engine does not report as working, or that has gone silent, gets a nudge (after a
+        crash or a reboot of the agent server, runs can be left idle, paused or silently dead)."""
+        now = self.clock()
+        s = self._settings
+        if info.status in (RunStatus.PAUSED, RunStatus.IDLE):
+            what, count = "idle", 0
+        else:
+            what, count = "running", len(await self._engine.events(run["engine_run_id"]))
+        prev = self._watch_state.get(run["engine_run_id"])
+        if prev is None or prev[0] != what or (what == "running" and prev[1] != count):
+            self._watch_state[run["engine_run_id"]] = (what, count, now)
+            return
+        waited = (now - prev[2]).total_seconds()
+        if what == "idle" and waited >= s.stall_resume_seconds:
+            self._event("run.nudged", "factory", feature, ticket, run=run["engine_run_id"], role=run["role"],
+                        why=f"the {run['role']} was {info.status.value} for {int(waited)}s while the feature is active")
+            self._watch_state.pop(run["engine_run_id"], None)
+            await self._engine.resume(run["engine_run_id"])
+        elif what == "running" and waited >= s.stall_silent_minutes * 60:
+            self._event("run.nudged", "factory", feature, ticket, run=run["engine_run_id"], role=run["role"],
+                        why=f"the {run['role']} produced no activity for {int(waited / 60)} minutes")
+            self._watch_state.pop(run["engine_run_id"], None)
+            await self._engine.interrupt(run["engine_run_id"])
+            await self._engine.resume(run["engine_run_id"])
+
     def _event(self, kind: str, actor: str, feature: dict, ticket: dict, **data) -> None:
         self._store.add_event(kind, actor, data, feature_id=feature["id"], ticket_id=ticket["id"])
 
@@ -122,17 +161,18 @@ class Runner:
     async def _start_developer(self, feature: dict, ticket: dict) -> None:
         fid, seq = feature["id"], ticket["seq"]
         profile, reason = self._choose_route(ticket)
-        run_id = str(uuid.uuid4())  # chosen and stored before the engine is called
+        run_id = str(uuid.uuid4())  # chosen and stored, with the prompt, before the engine is called
         agent_run = self._store.create_agent_run(
             fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
-            model=self.model_label(profile))
+            model=self.model_label(profile), prompt=self._developer_prompt(feature, ticket),
+            workspace=self._ticket_dir(fid, seq))
         self._store.set_ticket_route(ticket["id"], profile.value, reason)
         self._store.set_ticket_started(ticket["id"])
         self._store.set_ticket_stage(ticket["id"], "in_progress")
         self._event("ticket.started", "factory", feature, ticket, seq=seq, profile=profile.value,
                     reason=reason, run_id=run_id)
         workspace = await self._prepare_workspace(fid, seq)
-        await self._engine.start_run(profile, workspace, self._developer_prompt(feature, ticket), run_id=run_id)
+        await self._engine.start_run(profile, workspace, self._store.get_agent_run(agent_run)["prompt"], run_id=run_id)
         self._event("ticket.developer_running", "factory", feature, ticket, agent_run=agent_run, workspace=workspace)
 
     async def _prepare_workspace(self, fid: int, seq: int) -> str:
@@ -174,32 +214,53 @@ class Runner:
             self._store.set_ticket_stage(ticket["id"], "todo")
             return
         run = runs[-1]
-        info = await self._engine.get_run(run["engine_run_id"])
+        await self._prepare_workspace(fid, ticket["seq"])  # idempotent; a crash may have left it unmade
+        info = await self._info(run)
         self._store.update_agent_run(run["id"], usage=info.usage)
+        if run["feedback_baseline"] is not None:
+            await self._deliver_feedback(run)  # a crash may have lost the message: send it again if so
         if info.status in (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.PAUSED, RunStatus.IDLE):
+            await self._watch(feature, ticket, run, info)
             return
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
             self._stop(fid, ticket, f"The Developer run ended with status {info.status.value}.")
             return
-        if run["feedback_baseline"] is not None:  # feedback was sent: wait for a genuinely new answer
-            if len(await self._engine.events(run["engine_run_id"])) <= run["feedback_baseline"]:
+        if run["feedback_baseline"] is not None:  # feedback was sent: wait for the agent to actually answer it
+            if not agent_replied(await self._engine.events(run["engine_run_id"])):
                 return
             self._store.set_feedback_baseline(run["id"], None)
+            self._store.set_pending_feedback(run["id"], None)
         summary = await self._engine.final_response(run["engine_run_id"]) or ""
         workspace = self._ticket_dir(fid, ticket["seq"])
         commits = await git.commits_ahead(workspace, _branch(fid))
-        self._event("ticket.developer_finished", "developer", feature, ticket, summary=summary[:2000], commits=commits)
+        head = await git.run_git("rev-parse", "HEAD", cwd=workspace)
+        if not self._seen(fid, ticket, "ticket.developer_finished", head=head, run=run["engine_run_id"]):
+            self._event("ticket.developer_finished", "developer", feature, ticket, summary=summary[:2000],
+                        commits=commits, head=head, run=run["engine_run_id"])
         if not commits:
             self._stop(fid, ticket, "The Developer finished without committing any work.")
             return
         failure = await self._run_gate(feature, ticket, workspace)
         if failure:
-            await self._round_failed(feature, ticket, run, "gate", failure)
+            await self._round_failed(feature, ticket, run, "gate", failure, trigger=f"gate:{run['engine_run_id']}:{head}")
             return
         self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
         self._store.set_ticket_stage(ticket["id"], "reviewing")
         self._event("ticket.stage", "factory", feature, ticket, stage="reviewing")
+
+    def _seen(self, fid: int, ticket: dict, kind: str, **match) -> bool:
+        """Has this exact event already been recorded? Used so a replay after a crash does not repeat it."""
+        return any(e["ticket_id"] == ticket["id"] and all(e["data"].get(k) == v for k, v in match.items())
+                   for e in self._store.list_events(fid, (kind,)))
+
+    async def _deliver_feedback(self, run: dict) -> None:
+        """Feedback is recorded before it is sent. If the engine's history shows it never arrived, send it."""
+        run = self._store.get_agent_run(run["id"])
+        if run["feedback_baseline"] is None or not run["pending_feedback"]:
+            return
+        if len(await self._engine.events(run["engine_run_id"])) < run["feedback_baseline"]:
+            await self._engine.send_message(run["engine_run_id"], run["pending_feedback"], run=True)
 
     # --- test gate (runs in the sandbox, judged here) ------------------------------------
     async def _run_gate(self, feature: dict, ticket: dict, workspace: str) -> str | None:
@@ -250,17 +311,23 @@ class Runner:
                 self._store.add_proof(feature["id"], ticket["id"], kind, name, os.path.join(directory, name))
 
     # --- failed rounds -------------------------------------------------------------------
-    async def _round_failed(self, feature: dict, ticket: dict, dev_run: dict, source: str, detail: str) -> None:
+    async def _round_failed(self, feature: dict, ticket: dict, dev_run: dict, source: str, detail: str,
+                            trigger: str = "") -> None:
         fid = feature["id"]
-        in_run = 1 + sum(1 for e in self._store.list_events(fid, ("ticket.round_failed",))
-                         if e["ticket_id"] == ticket["id"] and e["data"].get("run") == dev_run["engine_run_id"])
-        self._event("ticket.round_failed", "factory", feature, ticket, source=source, round=in_run,
-                    run=dev_run["engine_run_id"], profile=dev_run["profile"], detail=_tail(detail))
+        trigger = trigger or f"{source}:{uuid.uuid4()}"
+        prior = [e for e in self._store.list_events(fid, ("ticket.round_failed",))
+                 if e["ticket_id"] == ticket["id"] and e["data"].get("run") == dev_run["engine_run_id"]]
+        done = next((e for e in prior if e["data"].get("trigger") == trigger), None)  # replay after a crash
+        in_run = done["data"]["round"] if done else 1 + len(prior)
+        if not done:
+            self._event("ticket.round_failed", "factory", feature, ticket, source=source, round=in_run,
+                        run=dev_run["engine_run_id"], profile=dev_run["profile"], trigger=trigger,
+                        detail=_tail(detail))
         escalated = dev_run["profile"] == self._settings.escalation_profile
         cap = self._settings.max_failed_rounds_escalated if escalated else self._settings.max_failed_rounds_primary
         if in_run >= cap:
             if not escalated:
-                await self._escalate(feature, ticket, dev_run, source, in_run)
+                await self._escalate(feature, ticket, dev_run, source, in_run, trigger)
             else:
                 self._stop(fid, ticket, f"{in_run} failed rounds on {dev_run['profile']} (last: {source}). "
                                         "It needs your decision.")
@@ -269,16 +336,17 @@ class Runner:
                   "review": "The Reviewer asked for changes.",
                   "verify": "The Verifier tried the running product and it did not meet the acceptance criteria.",
                   "preview": "The factory could not start the product to verify it."}[source]
-        await self._engine.send_message(
-            dev_run["engine_run_id"],
-            f"{advice}\n{detail}\nFix the problem, make sure the build and tests pass, and commit again. "
-            "Reply DONE with a short summary.", run=True)
-        baseline = len(await self._engine.events(dev_run["engine_run_id"]))
-        self._store.set_feedback_baseline(dev_run["id"], baseline)
+        text = (f"{advice}\n{detail}\nFix the problem, make sure the build and tests pass, and commit again. "
+                "Reply DONE with a short summary.")
+        if dev_run["feedback_baseline"] is None:  # record the feedback and what the history must show, then send
+            baseline = len(await self._engine.events(dev_run["engine_run_id"])) + 1
+            self._store.set_pending_feedback(dev_run["id"], text)
+            self._store.set_feedback_baseline(dev_run["id"], baseline)
         self._store.set_run_status(dev_run["id"], "running")
         if ticket["stage"] != "in_progress":
             self._store.set_ticket_stage(ticket["id"], "in_progress")
             self._event("ticket.stage", "factory", feature, ticket, stage="in_progress", reason=f"{source} failed")
+        await self._deliver_feedback(dev_run)
 
     def _history(self, feature: dict, ticket: dict) -> str:
         """Everything that happened on this ticket, for the agent that takes over."""
@@ -293,9 +361,12 @@ class Runner:
                 lines.append(f"- Round {d['round']} failed at {d['source']} (agent {d.get('profile')}):\n{d['detail'][:1500]}")
         return _tail("\n".join(lines), 6000)
 
-    async def _escalate(self, feature: dict, ticket: dict, old_run: dict, source: str, rounds: int) -> None:
+    async def _escalate(self, feature: dict, ticket: dict, old_run: dict, source: str, rounds: int,
+                        trigger: str = "") -> None:
         """Hand the ticket to the stronger agent, in the same workspace, with the full history."""
         fid = feature["id"]
+        if any(r["id"] > old_run["id"] for r in self._store.ticket_runs(ticket["id"], "developer")):
+            return  # already handed over (a replay after a crash); the new run is started by the normal checks
         profile = Profile(self._settings.escalation_profile)
         reason = (f"escalated from {old_run['profile']} to {profile.value} after {rounds} failed rounds "
                   f"(last failure: {source})")
@@ -303,25 +374,25 @@ class Runner:
             await self._engine.interrupt(old_run["engine_run_id"])
         except EngineError:
             pass
-        self._store.set_run_status(old_run["id"], "escalated")
         run_id = str(uuid.uuid4())
-        agent_run = self._store.create_agent_run(
-            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
-            model=self.model_label(profile))
-        self._store.set_ticket_route(ticket["id"], profile.value, reason)
-        if ticket["stage"] != "in_progress":
-            self._store.set_ticket_stage(ticket["id"], "in_progress")
-        self._event("ticket.escalated", "factory", feature, ticket, from_profile=old_run["profile"],
-                    to_profile=profile.value, rounds=rounds, reason=reason, run_id=run_id)
         prompt = (self._developer_prompt(feature, ticket)
                   + "\n\n## You are taking over\n"
                   "Another agent already worked on this ticket and could not get it accepted. Their work is committed "
                   "in this repository (see `git log`). Here is the full history of what went wrong:\n"
                   + self._history(feature, ticket)
                   + "\n\nFix the remaining problems, make sure the build and tests pass, and commit.")
-        await self._engine.start_run(profile, self._ticket_dir(fid, ticket["seq"]), prompt, run_id=run_id)
-        self._event("ticket.developer_running", "factory", feature, ticket, agent_run=agent_run,
-                    workspace=self._ticket_dir(fid, ticket["seq"]))
+        workspace = self._ticket_dir(fid, ticket["seq"])
+        agent_run = self._store.create_agent_run(  # intent: the new run exists in our records before the engine
+            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
+            model=self.model_label(profile), prompt=prompt, workspace=workspace)
+        self._store.set_run_status(old_run["id"], "escalated")
+        self._store.set_ticket_route(ticket["id"], profile.value, reason)
+        if ticket["stage"] != "in_progress":
+            self._store.set_ticket_stage(ticket["id"], "in_progress")
+        self._event("ticket.escalated", "factory", feature, ticket, from_profile=old_run["profile"],
+                    to_profile=profile.value, rounds=rounds, reason=reason, run_id=run_id)
+        await self._engine.start_run(profile, workspace, prompt, run_id=run_id)
+        self._event("ticket.developer_running", "factory", feature, ticket, agent_run=agent_run, workspace=workspace)
 
     # --- Reviewer ------------------------------------------------------------------------
     async def _check_reviewer(self, feature: dict, ticket: dict) -> None:
@@ -332,45 +403,54 @@ class Runner:
             await self._start_reviewer(feature, ticket, workspace)
             return
         run = open_runs[-1]
-        info = await self._engine.get_run(run["engine_run_id"])
+        info = await self._info(run)
         self._store.update_agent_run(run["id"], usage=info.usage)
         if info.status in (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.PAUSED, RunStatus.IDLE):
+            await self._watch(feature, ticket, run, info)
             return
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
             self._stop(fid, ticket, f"The Reviewer run ended with status {info.status.value}.")
             return
         reply = await self._engine.final_response(run["engine_run_id"]) or ""
-        self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
+        # The run is marked finished only after its verdict has been acted on, so a crash replays the verdict.
         await self._restore_if_touched(feature, ticket, workspace, run)
         _, actions = parse_reply(reply)
         verdicts = [a for a in actions if a.name == "review_verdict"]
         verdict = verdicts[0].attrs.get("verdict") if verdicts else None
         comments = verdicts[0].body if verdicts else ""
         if verdict not in ("approve", "changes") or (verdict == "changes" and not comments):
-            unclear = self._store.count_events(fid, "ticket.review_unclear", ticket["id"]) + 1
-            self._event("ticket.review_unclear", "factory", feature, ticket, attempt=unclear, reply=_tail(reply, 1000))
-            if unclear >= 2:
-                self._stop(fid, ticket, "The Reviewer did not give a clear verdict twice.")
+            if not self._seen(fid, ticket, "ticket.review_unclear", run=run["engine_run_id"]):
+                unclear = self._store.count_events(fid, "ticket.review_unclear", ticket["id"]) + 1
+                self._event("ticket.review_unclear", "factory", feature, ticket, attempt=unclear,
+                            reply=_tail(reply, 1000), run=run["engine_run_id"])
+                if unclear >= 2:
+                    self._stop(fid, ticket, "The Reviewer did not give a clear verdict twice.")
+            self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
             return  # the next pass starts a fresh Reviewer
-        self._event("ticket.reviewed", "reviewer", feature, ticket, verdict=verdict, comments=comments[:3000])
+        if not self._seen(fid, ticket, "ticket.reviewed", run=run["engine_run_id"]):
+            self._event("ticket.reviewed", "reviewer", feature, ticket, verdict=verdict,
+                        comments=comments[:3000], run=run["engine_run_id"])
         if verdict == "changes":
             dev_run = self._store.ticket_runs(ticket["id"], "developer")[-1]
-            await self._round_failed(feature, ticket, dev_run, "review", comments)
-            return
-        self._store.set_ticket_stage(ticket["id"], "verifying")
-        self._event("ticket.stage", "factory", feature, ticket, stage="verifying")
+            await self._round_failed(feature, ticket, dev_run, "review", comments,
+                                     trigger=f"review:{run['engine_run_id']}")
+        else:
+            self._store.set_ticket_stage(ticket["id"], "verifying")
+            self._event("ticket.stage", "factory", feature, ticket, stage="verifying")
+        self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
 
     async def _start_reviewer(self, feature: dict, ticket: dict, workspace: str) -> None:
         fid = feature["id"]
         profile = Profile(self._settings.reviewer_profile)
         head = await git.run_git("rev-parse", "HEAD", cwd=workspace)
         run_id = str(uuid.uuid4())
+        prompt = self._reviewer_prompt(feature, ticket)
         self._store.create_agent_run(fid, "reviewer", profile.value, run_id, ticket_id=ticket["id"],
                                      route_reason="review always uses the strongest reviewer profile",
-                                     model=self.model_label(profile))
+                                     model=self.model_label(profile), prompt=prompt, workspace=workspace)
         self._event("ticket.review_started", "factory", feature, ticket, run_id=run_id, head=head)
-        await self._engine.start_run(profile, workspace, self._reviewer_prompt(feature, ticket), run_id=run_id)
+        await self._engine.start_run(profile, workspace, prompt, run_id=run_id)
 
     def _reviewer_prompt(self, feature: dict, ticket: dict) -> str:
         criteria = "\n".join(f"- {c}" for c in ticket["acceptance"])
@@ -415,7 +495,8 @@ class Runner:
             return
         if preview is None:
             await self._start_preview(feature, ticket, workspace)
-        elif preview["status"] == "starting":  # crashed between intent and start: begin again
+        elif preview["status"] == "starting":  # crashed between intent and start: clean up, then begin again
+            await self._reap_orphans(preview["port"])
             self._store.update_preview(preview["id"], "stopped")
         elif preview["status"] == "running":
             await self._await_preview(feature, ticket, workspace, preview)
@@ -458,8 +539,10 @@ class Runner:
         try:
             if preview.get("handle"):
                 log = await self._engine.stop_background(preview["handle"])
-        finally:
-            self._store.update_preview(preview["id"], "stopped")
+        except EngineNotFound:
+            pass  # the engine has no such process any more (for example after a reboot): it is stopped
+        # Recorded as stopped only once it really is; if stopping failed the record stays, and it is retried.
+        self._store.update_preview(preview["id"], "stopped")
         self._event("ticket.preview_stopped", "factory", feature, ticket, port=preview["port"])
         return log
 
@@ -479,13 +562,13 @@ class Runner:
         proof_dir = self._proof_dir(fid, ticket["seq"])
         os.makedirs(proof_dir, exist_ok=True)
         run_id = str(uuid.uuid4())
+        prompt = self._verifier_prompt(ticket, preview["port"], proof_dir)
         self._store.create_agent_run(fid, "verifier", profile.value, run_id, ticket_id=ticket["id"],
                                      route_reason="verification always uses the strongest profile",
-                                     model=self.model_label(profile))
+                                     model=self.model_label(profile), prompt=prompt, workspace=workspace)
         self._event("ticket.verify_started", "factory", feature, ticket, run_id=run_id, head=head,
                     url=self._public_url(preview["port"]))
-        await self._engine.start_run(profile, workspace, self._verifier_prompt(ticket, preview["port"], proof_dir),
-                                     run_id=run_id)
+        await self._engine.start_run(profile, workspace, prompt, run_id=run_id)
 
     def _verifier_prompt(self, ticket: dict, port: int, proof_dir: str) -> str:
         criteria = "\n".join(f"- {c}" for c in ticket["acceptance"])
@@ -507,9 +590,10 @@ class Runner:
 
     async def _collect_verifier(self, feature: dict, ticket: dict, workspace: str, run: dict) -> None:
         fid = feature["id"]
-        info = await self._engine.get_run(run["engine_run_id"])
+        info = await self._info(run)
         self._store.update_agent_run(run["id"], usage=info.usage)
         if info.status in (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.PAUSED, RunStatus.IDLE):
+            await self._watch(feature, ticket, run, info)
             return
         preview = self._store.active_preview(ticket["id"])
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
@@ -519,7 +603,7 @@ class Runner:
             self._stop(fid, ticket, f"The Verifier run ended with status {info.status.value}.")
             return
         reply = await self._engine.final_response(run["engine_run_id"]) or ""
-        self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
+        # The run is marked finished only after its verdict has been acted on, so a crash replays the verdict.
         await self._restore_if_touched(feature, ticket, workspace, run, "ticket.verify_started")
         log = await self._stop_preview(feature, ticket, preview) if preview else ""
         if log:
@@ -530,20 +614,27 @@ class Runner:
         verdict = found[0].attrs.get("verdict") if found else None
         notes = found[0].body if found else ""
         if verdict not in ("pass", "fail") or (verdict == "fail" and not notes):
-            unclear = self._store.count_events(fid, "ticket.verify_unclear", ticket["id"]) + 1
-            self._event("ticket.verify_unclear", "factory", feature, ticket, attempt=unclear, reply=_tail(reply, 1000))
-            if unclear >= 2:
-                self._stop(fid, ticket, "The Verifier did not give a clear verdict twice.")
+            if not self._seen(fid, ticket, "ticket.verify_unclear", run=run["engine_run_id"]):
+                unclear = self._store.count_events(fid, "ticket.verify_unclear", ticket["id"]) + 1
+                self._event("ticket.verify_unclear", "factory", feature, ticket, attempt=unclear,
+                            reply=_tail(reply, 1000), run=run["engine_run_id"])
+                if unclear >= 2:
+                    self._stop(fid, ticket, "The Verifier did not give a clear verdict twice.")
+            self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
             return  # the next pass starts a fresh Preview and Verifier
-        self._event("ticket.verified", "verifier", feature, ticket, verdict=verdict, notes=notes[:3000])
+        if not self._seen(fid, ticket, "ticket.verified", run=run["engine_run_id"]):
+            self._event("ticket.verified", "verifier", feature, ticket, verdict=verdict, notes=notes[:3000],
+                        run=run["engine_run_id"])
         if verdict == "fail":
             dev_run = self._store.ticket_runs(ticket["id"], "developer")[-1]
-            await self._round_failed(feature, ticket, dev_run, "verify", notes)
-            return
-        head = await git.integrate(self._feature_repo(fid), workspace, f"ticket-{ticket['seq']}", _branch(fid))
-        self._event("ticket.integrated", "factory", feature, ticket, head=head)
-        self._store.set_ticket_stage(ticket["id"], "completed")
-        self._event("ticket.completed", "factory", feature, ticket, seq=ticket["seq"])
+            await self._round_failed(feature, ticket, dev_run, "verify", notes, trigger=f"verify:{run['engine_run_id']}")
+        else:
+            head = await git.integrate(self._feature_repo(fid), workspace, f"ticket-{ticket['seq']}", _branch(fid))
+            if not self._seen(fid, ticket, "ticket.integrated", head=head):
+                self._event("ticket.integrated", "factory", feature, ticket, head=head)
+            self._store.set_ticket_stage(ticket["id"], "completed")
+            self._event("ticket.completed", "factory", feature, ticket, seq=ticket["seq"])
+        self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
 
     # --- stopping and retrying -----------------------------------------------------------
     def _stop(self, fid: int, ticket: dict | None, reason: str, attention: dict | None = None) -> None:
@@ -752,3 +843,38 @@ class Runner:
         self._store.set_pause(feature_id, None)
         self._store.set_status(feature_id, "abandoned")
         self._store.add_event("feature.abandoned", "owner", {"reason": reason}, feature_id=feature_id)
+
+    # --- recovery ------------------------------------------------------------------------
+    async def _reap_orphans(self, port: int) -> None:
+        """Stop sandbox processes started for a preview whose record never got their handle."""
+        for handle in await self._engine.find_background(f"PORT={port} "):
+            try:
+                await self._engine.stop_background(handle)
+            except EngineError:
+                pass
+
+    async def recover(self) -> None:
+        """Run once when the factory starts. Everything else is repaired by the normal passes, which
+        re-read durable state; this only tidies sandbox processes whose records are in doubt."""
+        for fid_row in self._store.db.query("SELECT id FROM features WHERE step='building'"):
+            fid = fid_row["id"]
+            self._store.mark_tick(fid, self.clock().isoformat())  # time the factory was down is not working time
+            for t in self._store.list_tickets(fid):
+                preview = self._store.active_preview(t["id"])
+                if not preview:
+                    continue
+                try:
+                    if preview["status"] == "starting":
+                        await self._reap_orphans(preview["port"])
+                        self._store.update_preview(preview["id"], "stopped")
+                        continue
+                    probe = await self._engine.execute(
+                        self._ticket_dir(fid, t["seq"]),
+                        f"curl -s -o /dev/null -m 5 -w '%{{http_code}}' http://localhost:{preview['port']}/", 15)
+                    if probe.output.strip()[-3:] in ("", "000"):  # the process died (for example a reboot)
+                        await self._reap_orphans(preview["port"])
+                        self._store.update_preview(preview["id"], "stopped")
+                        self._store.add_event("preview.lost", "factory", {"port": preview["port"]},
+                                              feature_id=fid, ticket_id=t["id"])
+                except EngineError:
+                    pass  # the engine is not up yet; the normal passes will deal with it

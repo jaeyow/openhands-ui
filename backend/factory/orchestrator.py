@@ -1,11 +1,12 @@
 """The Orchestrator conversation. Factory code decides everything; the agent only talks."""
 import asyncio
 import os
+import uuid
 from importlib import resources
 
 from .actions import Action, parse_reply
 from .config import Settings
-from .engine import Engine, EngineError, Profile, RunStatus
+from .engine import Engine, EngineError, EngineNotFound, Profile, RunStatus, agent_replied
 from .store import Store
 from .tickets_plan import PlanError, parse_ticket_set
 
@@ -31,7 +32,11 @@ class Orchestrator:
 
     async def owner_message(self, feature_id: int, text: str, shown_text: str | None = None,
                             actor: str = "owner") -> int:
-        """Record the Owner's message and hand it to the Orchestrator. Returns the event id."""
+        """Record the Owner's message and hand it to the Orchestrator. Returns the event id.
+
+        Intent is stored before anything is sent (the run id is ours, the turn is recorded first), so a crash
+        at any point is repaired by `sync`: a run that never started is started, a message that never
+        arrived is sent again."""
         if self._store.pending_turns(feature_id):
             raise OrchestratorBusy()
         run = self._store.find_agent_run(feature_id, "orchestrator")
@@ -40,32 +45,43 @@ class Orchestrator:
             {"text": shown_text or text}, feature_id=feature_id)
         try:
             if run is None:
-                engine_id = await self._engine.start_run(
-                    self._profile, self._workspace(feature_id), f"{self._preamble}\n{text}")
+                engine_id = str(uuid.uuid4())
+                workspace = self._workspace(feature_id)
+                prompt = f"{self._preamble}\n{text}"
                 run_id = self._store.create_agent_run(
                     feature_id, "orchestrator", self._profile.value, engine_id,
                     route_reason="orchestrator is always Claude Code unless configured otherwise",
                     model=(self._settings.claude_model_label if self._profile is Profile.CLAUDE_CODE
-                           else self._settings.qwen_model_label))
+                           else self._settings.qwen_model_label), prompt=prompt, workspace=workspace)
+                turn_id = self._store.create_turn(feature_id, run_id, event_id, -1, text)
+                await self._engine.start_run(self._profile, workspace, prompt, run_id=engine_id)
+                self._store.set_turn_baseline(turn_id, len(await self._engine.events(engine_id)))
             else:
                 engine_id, run_id = run["engine_run_id"], run["id"]
+                baseline = len(await self._engine.events(engine_id)) + 1  # the message itself will be one event
+                turn_id = self._store.create_turn(feature_id, run_id, event_id, baseline, text)
                 await self._engine.send_message(engine_id, text, run=True)
-            baseline = len(await self._engine.events(engine_id))
         except EngineError as exc:
             self._store.add_event("chat.error", "factory", {"text": f"Orchestrator unavailable: {exc}"},
                                   feature_id=feature_id)
+            if "turn_id" in locals():
+                self._store.finish_turn(turn_id, "failed")
             raise
-        self._store.create_turn(feature_id, run_id, event_id, baseline)
         self._store.touch_feature(feature_id)
         return event_id
 
     async def sync(self, feature_id: int | None = None) -> None:
-        """Collect replies for turns whose agent run has finished."""
+        """Collect replies for turns whose agent run has finished, and repair anything a crash left half done."""
         for turn in self._store.pending_turns(feature_id):
             run = self._store.get_agent_run(turn["agent_run_id"])
+            engine_id = run["engine_run_id"]
             try:
-                info = await self._engine.get_run(run["engine_run_id"])
-                if info.status in (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.PAUSED):
+                try:
+                    info = await self._engine.get_run(engine_id)
+                except EngineNotFound:  # a crash before the run was started: start it, with the same id
+                    await self._engine.start_run(self._profile, run["workspace"], run["prompt"], run_id=engine_id)
+                    continue
+                if info.status in (RunStatus.RUNNING, RunStatus.WAITING, RunStatus.PAUSED, RunStatus.IDLE):
                     self._store.update_agent_run(run["id"], usage=info.usage)
                     continue
                 if info.status in (RunStatus.ERROR, RunStatus.STUCK):
@@ -75,10 +91,16 @@ class Orchestrator:
                                           feature_id=turn["feature_id"])
                     self._store.finish_turn(turn["id"], "failed")
                     continue
-                events = await self._engine.events(run["engine_run_id"])
-                if len(events) <= turn["baseline_events"]:
-                    continue  # status is stale: the agent has not started on this message yet
-                reply = await self._engine.final_response(run["engine_run_id"]) or ""
+                events = await self._engine.events(engine_id)
+                if turn["baseline_events"] == -1:  # the first message: the run exists, so it was started
+                    self._store.set_turn_baseline(turn["id"], 0)
+                    turn = {**turn, "baseline_events": 0}
+                if len(events) < turn["baseline_events"]:  # the message never arrived (crash): send it again
+                    await self._engine.send_message(engine_id, turn["prompt"], run=True)
+                    continue
+                if not agent_replied(events):
+                    continue  # the status is stale: the agent has not acted on this message yet
+                reply = await self._engine.final_response(engine_id) or ""
             except EngineError:
                 continue  # engine down for the moment; try again on the next sync
             self._store.update_agent_run(run["id"], usage=info.usage, status="finished")

@@ -1,16 +1,33 @@
 # Software factory. Copy .env.example to .env and edit before `docker compose up -d`.
+# Every service restarts by itself after a crash or a reboot (the Docker service must start at boot:
+# `sudo systemctl enable docker`). The factory resumes unfinished work from its database when it comes back.
 services:
+  agent-server:
+    build:
+      context: ./agent-server
+      args:
+        AGENT_SERVER_TAG: ${AGENT_SERVER_TAG:-latest-python}
+    restart: unless-stopped
+    volumes:
+      - workspaces:/workspaces        # the only thing it shares with the factory: ticket clones and proof
+      - agent-config:/home/openhands/.openhands   # agent and LLM profiles; never the factory's database
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+    # Deliberately has no access to the factory's /data volume, the GitHub token or backups (ADR 0004).
+
   backend:
     build: ./backend
     restart: unless-stopped
     env_file: .env
     volumes:
       - factory-data:/data
+      - workspaces:/workspaces
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 5
+
   frontend:
     build: ./frontend
     restart: unless-stopped
@@ -24,3 +41,5 @@ services:
 
 volumes:
   factory-data:
+  workspaces:
+  agent-config:

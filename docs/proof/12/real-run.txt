@@ -1,0 +1,39 @@
+13:59:43 feature 1 created
+13:59:53 spec approved
+13:59:57 tickets approved; building starts
+14:00:03 KILL -9 factory (pid 203674) while: Developer of ticket 1 running (1:in_progress 2:todo)
+14:00:25 factory restarted and healthy
+14:00:38 KILL -9 factory (pid 204157) while: ticket 1 in review or verification (1:reviewing 2:todo)
+14:00:41 factory restarted and healthy
+14:01:27 KILL -9 factory (pid 204319) while: Developer of ticket 2 running (1:completed 2:in_progress)
+14:01:31 interrupted ticket 2's agent directly on the agent server (as a reboot would leave it)
+14:01:32 factory restarted and healthy
+14:03:06 final: built active 1:completed 2:completed
+14:03:06 event counts: {"ticket.started": 2, "ticket.developer_finished": 2, "ticket.reviewed": 2, "ticket.verified": 2, "ticket.integrated": 2, "ticket.completed": 2, "run.nudged": 1, "feature.built": 1, "ticket.round_failed": 0}
+14:03:06 agent runs by role: {"orchestrator": 1, "developer": 2, "reviewer": 2, "verifier": 2}
+14:03:06 DONE 1
+
+# Cross-checks after the run
+## Conversations created on the agent server since the run began (expect 7: 1+2+2+2)
+7 conversations
+  13:59:42 d551fe2a You are the Orchestrator of a software factory....
+  14:00:00 06cd1cbd You are the Developer on ticket 1 of a feature:...
+  14:00:37 574bc765 You are the Reviewer for ticket 1: Add /greet p...
+  14:00:57 37f71e70 You are the Verifier for ticket 1: Add /greet p...
+  14:01:24 cd803185 You are the Developer on ticket 2 of a feature:...
+  14:02:12 d5dee339 You are the Reviewer for ticket 2: Add "Say hel...
+  14:02:29 dde9a132 You are the Verifier for ticket 2: Add "Say hel...
+## Listening preview ports
+none
+## The nudge
+{'run': 'cd803185-fa03-491d-b773-264943c5a907', 'role': 'developer', 'why': 'the developer was paused for 20s while the feature is active'}
+## Product built by the agents
+1672708 Add Say hello link to home page
+5fc84a7 Add /greet page with render_greet
+18fd970 Seed: tiny web app
+aeb71af Initial commit
+Ran 5 tests in 0.000s
+
+OK
+## Partial clones left
+none

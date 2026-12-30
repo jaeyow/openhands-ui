@@ -140,4 +140,20 @@ def test_the_database_schema_is_versioned(client):
     db = client.app.state.store.db
     tables = {r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"features", "tickets", "agent_runs", "events", "approvals", "chat_turns", "specs", "ticket_sets"} <= tables
-    assert db.one("PRAGMA user_version")[0] == 10
+    assert db.one("PRAGMA user_version")[0] == 11
+
+
+def test_bookkeeping_events_after_a_message_are_not_mistaken_for_the_agents_reply(client, engine):
+    """Real bug: the server emits state-update events right after a message while it still reports 'finished'.
+    The old reply must not be taken as the answer to the new message."""
+    f = new_feature(client)
+    engine.finish("run-1", "First answer")
+    chat(client, f["id"])
+    engine.stale_after_message = True
+    engine.noise_after_message = 3
+    client.post(f"/api/features/{f['id']}/messages", json={"text": "next question"})
+    c = chat(client, f["id"])
+    assert c["pending"] is True and c["messages"][-1]["from"] == "owner"  # still waiting, not "First answer" again
+    engine.finish("run-1", "Second answer")
+    c = chat(client, f["id"])
+    assert c["pending"] is False and c["messages"][-1]["text"] == "Second answer"

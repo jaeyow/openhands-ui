@@ -74,6 +74,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                         pass
                 await asyncio.sleep(settings.engine_poll_seconds)
 
+        try:
+            await runner.recover()
+        except Exception:  # recovery is best effort; the normal passes repair the rest
+            pass
         worker = asyncio.create_task(work())
         yield
         worker.cancel()

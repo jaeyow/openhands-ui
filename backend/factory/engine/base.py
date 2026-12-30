@@ -65,8 +65,26 @@ class CommandResult:
     timed_out: bool = False
 
 
+_AGENT_ACTIVITY = ("ActionEvent", "MessageEvent", "ACPToolCallEvent")
+
+
+def agent_replied(events: list[EngineEvent]) -> bool:
+    """Has the agent itself acted since the last message sent to it?
+
+    Counting events is not enough: right after a message the server emits bookkeeping events (state updates
+    from the environment) while it may still report the previous 'finished' state. Only an action, message or
+    tool call by the agent, after the last user message, is evidence of an answer."""
+    last_user = max((i for i, e in enumerate(events) if e.source == "user" and e.kind == "MessageEvent"),
+                    default=-1)
+    return any(e.source == "agent" and e.kind in _AGENT_ACTIVITY for e in events[last_user + 1:])
+
+
 class EngineError(Exception):
     """The engine failed or could not be reached."""
+
+
+class EngineNotFound(EngineError):
+    """The engine has no such run. After a crash this means the run was never started."""
 
 
 class EngineBusy(EngineError):
@@ -104,6 +122,9 @@ class Engine(Protocol):
 
     async def start_background(self, workspace_dir: str, command: str) -> str:
         """Start a long-running process in the sandbox (a Preview). Returns a handle."""
+
+    async def find_background(self, command_contains: str) -> list[str]:
+        """Handles of sandbox processes whose command contains this text (to clean up after a crash)."""
 
     async def stop_background(self, handle: str) -> str:
         """Stop it and return everything it printed."""

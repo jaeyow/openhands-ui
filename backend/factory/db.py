@@ -174,6 +174,13 @@ MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     """,
+    # 11: what is needed to redo a start or a message that a crash may have lost
+    """
+    ALTER TABLE agent_runs ADD COLUMN prompt TEXT;
+    ALTER TABLE agent_runs ADD COLUMN workspace TEXT;
+    ALTER TABLE agent_runs ADD COLUMN pending_feedback TEXT;
+    ALTER TABLE chat_turns ADD COLUMN prompt TEXT;
+    """,
 ]
 
 

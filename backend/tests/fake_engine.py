@@ -1,18 +1,38 @@
 """Scripted stand-in for the agent engine, used by every test through the HTTP seam."""
 import itertools
 
-from factory.engine import CommandResult, EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage
+from factory.engine import CommandResult, EngineBusy, EngineNotFound, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage
+
+
+class Runs(dict):
+    """The fake server's runs. "run-1" is a test-friendly alias for the Orchestrator's run, whose real
+    id is a UUID chosen by the factory; the alias is not a separate run (it is not counted or listed)."""
+
+    orchestrator_id: str | None = None
+
+    def _resolve(self, key):
+        return self.orchestrator_id if key == "run-1" and key not in dict.keys(self) else key
+
+    def __getitem__(self, key):
+        return super().__getitem__(self._resolve(key))
+
+    def get(self, key, default=None):
+        return super().get(self._resolve(key), default)
+
+    def __contains__(self, key):
+        return super().__contains__(self._resolve(key))
 
 
 class FakeEngine:
     def __init__(self, reachable: bool = True):
         self.reachable = reachable
-        self.runs: dict[str, dict] = {}
+        self.runs: Runs = Runs()
         self._ids = itertools.count(1)
         self.calls: list[tuple] = []
         self.background: dict[str, dict] = {}
         self.commands: list[tuple[str, str]] = []  # (cwd, command) of everything executed
         self.command_script: list[tuple[str, CommandResult]] = []  # (substring, result), first match wins
+        self.noise_after_message = 0  # bookkeeping events the real server emits right after a message
         self.stale_after_message = False  # status keeps saying finished right after a message
 
     # --- test scripting -------------------------------------------------------------------
@@ -42,6 +62,8 @@ class FakeEngine:
         if run_id in self.runs:
             return run_id  # starting the same run id twice is a no-op, like the real server
         self.calls.append(("start", profile, workspace_dir, prompt))
+        if self.runs.orchestrator_id is None and prompt.startswith("You are the Orchestrator"):
+            self.runs.orchestrator_id = run_id
         self.runs[run_id] = dict(
             status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0, workspace=workspace_dir, prompt=prompt, profile=profile,
             events=[EngineEvent("e1", "MessageEvent", "t0", "user", f"user: {prompt}")],
@@ -50,7 +72,7 @@ class FakeEngine:
 
     def _run(self, run_id: str) -> dict:
         if run_id not in self.runs:
-            raise EngineError(f"unknown run {run_id}")
+            raise EngineNotFound(f"unknown run {run_id}")
         return self.runs[run_id]
 
     async def get_run(self, run_id: str) -> RunInfo:
@@ -66,6 +88,8 @@ class FakeEngine:
     async def send_message(self, run_id: str, text: str, run: bool = True) -> None:
         r = self._run(run_id)
         r["events"].append(EngineEvent(f"e{len(r['events']) + 1}", "MessageEvent", "t", "user", f"user: {text}"))
+        for _ in range(self.noise_after_message):
+            r["events"].append(EngineEvent(f"n{len(r['events']) + 1}", "ConversationStateUpdateEvent", "t", "environment", "state"))
         if run and not self.stale_after_message:
             r["status"] = RunStatus.RUNNING
 
@@ -107,3 +131,6 @@ class FakeEngine:
     async def stop_background(self, handle: str) -> str:
         self.background[handle]["running"] = False
         return self.background[handle]["log"]
+
+    async def find_background(self, command_contains: str) -> list[str]:
+        return [h for h, b in self.background.items() if b["running"] and command_contains in b["command"]]

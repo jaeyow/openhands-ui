@@ -68,11 +68,13 @@ class Store:
 
     # --- agent runs -----------------------------------------------------------------------
     def create_agent_run(self, feature_id: int, role: str, profile: str, engine_run_id: str,
-                         ticket_id: int | None = None, model: str = "", route_reason: str = "") -> int:
+                         ticket_id: int | None = None, model: str = "", route_reason: str = "",
+                         prompt: str | None = None, workspace: str | None = None) -> int:
         return self.db.execute(
-            "INSERT INTO agent_runs (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason)).lastrowid
+            "INSERT INTO agent_runs (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason,"
+            " prompt, workspace) VALUES (?,?,?,?,?,?,?,?,?)",
+            (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason,
+             self._redactor.redact(prompt) if prompt else None, workspace)).lastrowid
 
     def get_agent_run(self, run_id: int) -> dict | None:
         r = self.db.one("SELECT * FROM agent_runs WHERE id=?", (run_id,))
@@ -92,10 +94,14 @@ class Store:
              usage.cache_write_tokens, usage.cost_usd, status, 1 if ended else 0, run_id))
 
     # --- chat turns -----------------------------------------------------------------------
-    def create_turn(self, feature_id: int, agent_run_id: int, owner_event_id: int, baseline: int) -> int:
+    def create_turn(self, feature_id: int, agent_run_id: int, owner_event_id: int, baseline: int | None,
+                    prompt: str = "") -> int:
         return self.db.execute(
-            "INSERT INTO chat_turns (feature_id, agent_run_id, owner_event_id, baseline_events)"
-            " VALUES (?,?,?,?)", (feature_id, agent_run_id, owner_event_id, baseline)).lastrowid
+            "INSERT INTO chat_turns (feature_id, agent_run_id, owner_event_id, baseline_events, prompt)"
+            " VALUES (?,?,?,?,?)", (feature_id, agent_run_id, owner_event_id, baseline, prompt)).lastrowid
+
+    def set_turn_baseline(self, turn_id: int, baseline: int) -> None:
+        self.db.execute("UPDATE chat_turns SET baseline_events=? WHERE id=?", (baseline, turn_id))
 
     def pending_turns(self, feature_id: int | None = None) -> list[dict]:
         sql, params = "SELECT * FROM chat_turns WHERE status='pending'", ()
@@ -330,3 +336,7 @@ class Store:
 
     def all_ticket_runs(self, ticket_id: int) -> list[dict]:
         return self.ticket_runs(ticket_id)
+
+    def set_pending_feedback(self, run_id: int, text: str | None) -> None:
+        self.db.execute("UPDATE agent_runs SET pending_feedback=? WHERE id=?",
+                        (self._redactor.redact(text) if text else None, run_id))

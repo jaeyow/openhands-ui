@@ -163,3 +163,15 @@ def test_gate_and_review_results_are_stored_and_visible_per_ticket(live, engine)
         assert k in kinds
     tid = live.get(f"/api/features/{fid}/tickets").json()[0]["id"]
     assert all(e["ticket_id"] == tid for e in events(live, fid, "ticket.gate"))
+
+
+def test_feedback_noise_is_not_mistaken_for_the_developers_new_answer(live, engine):
+    engine.script_command("npm test", 1, "FAIL")
+    fid, run = start(live, engine)
+    engine.stale_after_message = True       # the server still says "finished" just after the feedback
+    engine.noise_after_message = 3          # and has emitted bookkeeping events
+    play_developer(engine, run, "a.py", "first try")
+    wait_for(lambda: events(live, fid, "ticket.round_failed"), "round 1")
+    time.sleep(0.3)
+    assert len(events(live, fid, "ticket.round_failed")) == 1   # not judged again on the unchanged work
+    assert len(events(live, fid, "ticket.gate")) == 2           # build + test once

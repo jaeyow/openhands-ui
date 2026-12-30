@@ -1,0 +1,177 @@
+"""Crash-injection harness: kill the factory at a chosen engine call, restart it on the same state, and let
+independent 'agents' (a thread, like real agents) carry on. The factory must finish with nothing lost or repeated."""
+import os
+import re
+import subprocess
+import threading
+import time
+
+from fastapi.testclient import TestClient
+
+from factory.app import create_app
+from factory.engine import Profile
+from tests.fake_engine import FakeEngine
+from tests.test_tickets import SPEC, block
+from tests.test_routing import TWO
+
+
+class Crash(BaseException):
+    """The process dies. A BaseException so no 'except Exception' in the factory can swallow it."""
+
+
+class CrashingEngine:
+    """Wraps the fake engine; at the chosen call it raises Crash just before or just after the real call."""
+
+    def __init__(self, inner: FakeEngine, plan: list[tuple[str, str, int]]):
+        self.inner, self.plan, self.counts = inner, list(plan), {}
+        self.crashed = threading.Event()
+
+    def __getattr__(self, name):
+        attr = getattr(self.inner, name)
+        if not callable(attr) or name.startswith("_"):
+            return attr
+
+        async def call(*args, **kwargs):
+            n = self.counts[name] = self.counts.get(name, 0) + 1
+            hit = next((p for p in self.plan if p[0] == name and p[2] == n), None)
+            if hit and hit[1] == "before":
+                self.plan.remove(hit)
+                self.crashed.set()
+                raise Crash(f"before {name} #{n}")
+            result = await attr(*args, **kwargs)
+            if hit and hit[1] == "after":
+                self.plan.remove(hit)
+                self.crashed.set()
+                raise Crash(f"after {name} #{n}")
+            return result
+
+        return call
+
+
+def sh(*cmd, cwd=None):
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Agents(threading.Thread):
+    """Independent simulated agents: they act on whatever runs exist, whether or not the factory is up."""
+
+    def __init__(self, engine: FakeEngine, tickets: str):
+        super().__init__(daemon=True)
+        self.engine, self.tickets, self.stop, self.done = engine, tickets, threading.Event(), set()
+        self.orch_answered = 0
+        self.answered: dict[str, int] = {}
+        self.fake = engine
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.step()
+            except Exception:
+                pass
+            time.sleep(0.01)
+
+    def step(self):
+        for rid, r in list(self.engine.runs.items()):
+            prompt = r["prompt"]
+            if prompt.startswith("You are the Orchestrator"):
+                self.orchestrator(rid, r)
+            elif prompt.startswith("You are the Developer"):
+                self.developer(rid, r)
+            elif rid in self.done or r["status"].value != "running":
+                continue
+            elif prompt.startswith("You are the Reviewer"):
+                self.engine.finish(rid, '<factory-action name="review_verdict" verdict="approve">fine</factory-action>')
+                self.done.add(rid)
+            elif prompt.startswith("You are the Verifier"):
+                pdir = re.search(r"Save evidence in (\S+)/ :", prompt).group(1)
+                os.makedirs(pdir, exist_ok=True)
+                open(os.path.join(pdir, "shot.png"), "wb").write(b"\x89PNG")
+                self.engine.finish(rid, '<factory-action name="verify_verdict" verdict="pass">ok</factory-action>')
+                self.done.add(rid)
+
+    def developer(self, rid, r):
+        """One commit per message received (the prompt, then any feedback), like an agent doing what it is told."""
+        users = [e for e in r["events"] if e.summary.startswith("user:")]
+        n = self.answered.get(rid, 0)
+        if r["status"].value != "running" or len(users) <= n:
+            return
+        ws = r["workspace"]
+        if not os.path.isdir(os.path.join(ws, ".git")):
+            return
+        name = os.path.basename(ws)
+        with open(os.path.join(ws, f"{name}-{n + 1}.txt"), "w") as f:
+            f.write(name)
+        sh("git", "add", ".", cwd=ws)
+        sh("git", "commit", "-qm", f"work for {name}", cwd=ws)
+        if n >= 1:
+            self.fake.command_script.clear()  # the feedback fixed it: the gate passes from now on
+        self.answered[rid] = n + 1
+        self.engine.finish(rid, "DONE")
+
+    def orchestrator(self, rid, r):
+        users = [e for e in r["events"] if e.summary.startswith("user:")]
+        agents = [e for e in r["events"] if e.summary.startswith("agent:")]
+        if len(users) > len(agents) and r["status"].value == "running":
+            if len(agents) == 0:
+                self.engine.finish(rid, f'ok\n<factory-action name="propose_spec" title="T">\n{SPEC}\n</factory-action>')
+            else:
+                self.engine.finish(rid, block(self.tickets))
+
+
+def wait_for(fn, what, timeout=15.0, on_tick=None):
+    end = time.time() + timeout
+    while time.time() < end:
+        if on_tick:
+            on_tick()
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.02)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+class Harness:
+    def __init__(self, settings, plan, tickets=TWO):
+        self.settings = settings
+        self.fake = FakeEngine()
+        self.engine = CrashingEngine(self.fake, plan)
+        self.agents = Agents(self.fake, tickets)
+        self.cm = self.client = None
+        self.restarts = 0
+
+    def start(self):
+        self.cm = TestClient(create_app(self.settings, self.engine))
+        self.client = self.cm.__enter__()
+        if not self.agents.is_alive():
+            self.agents.start()
+        return self
+
+    def restart_if_crashed(self):
+        if self.engine.crashed.is_set():
+            self.engine.crashed.clear()
+            try:
+                self.cm.__exit__(None, None, None)
+            except BaseException:
+                pass
+            self.restarts += 1
+            self.start()  # a fresh process on the same database, workspaces and agent server
+
+    def call(self, method, path, **kw):
+        """An API call that may hit the crash itself; then the 'process' is restarted and None returned."""
+        try:
+            return getattr(self.client, method)(path, **kw)
+        except BaseException:
+            if not self.engine.crashed.is_set():
+                raise  # a real failure, not our injected crash
+            self.restart_if_crashed()  # the process "died" inside the request
+            return None
+
+    def wait(self, fn, what, timeout=20.0):
+        return wait_for(fn, what, timeout, on_tick=self.restart_if_crashed)
+
+    def close(self):
+        self.agents.stop.set()
+        try:
+            self.cm.__exit__(None, None, None)
+        except BaseException:
+            pass
