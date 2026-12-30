@@ -80,6 +80,19 @@ MIGRATIONS = [
         status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','failed'))
     );
     """,
+    # 3: specs, versioned, one pending at a time
+    """
+    CREATE TABLE specs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        markdown TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','sent_back')),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE (feature_id, version)
+    );
+    """,
 ]
 
 

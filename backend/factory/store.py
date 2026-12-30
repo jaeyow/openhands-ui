@@ -94,3 +94,31 @@ class Store:
 
     def finish_turn(self, turn_id: int, status: str) -> None:
         self.db.execute("UPDATE chat_turns SET status=? WHERE id=?", (status, turn_id))
+
+    # --- feature step and specs ----------------------------------------------------------
+    def set_step(self, feature_id: int, step: str, status: str) -> None:
+        self.db.execute(
+            "UPDATE features SET step=?, status=?, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (step, status, feature_id))
+
+    def add_spec(self, feature_id: int, title: str, markdown: str) -> dict:
+        r = self.db.one("SELECT COALESCE(MAX(version),0)+1 AS v FROM specs WHERE feature_id=?", (feature_id,))
+        self.db.execute(
+            "INSERT INTO specs (feature_id, version, title, markdown) VALUES (?,?,?,?)",
+            (feature_id, r["v"], self._redactor.redact(title), self._redactor.redact(markdown)))
+        return self.latest_spec(feature_id)
+
+    def latest_spec(self, feature_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM specs WHERE feature_id=? ORDER BY version DESC LIMIT 1", (feature_id,))
+        return dict(r) if r else None
+
+    def set_spec_status(self, spec_id: int, status: str) -> None:
+        self.db.execute("UPDATE specs SET status=? WHERE id=?", (status, spec_id))
+
+    def add_approval(self, feature_id: int, kind: str, decision: str, reason: str = "") -> None:
+        self.db.execute("INSERT INTO approvals (feature_id, kind, decision, reason) VALUES (?,?,?,?)",
+                        (feature_id, kind, decision, self._redactor.redact(reason)))
+
+    def features_waiting(self) -> list[dict]:
+        return [dict(r) for r in self.db.query(
+            "SELECT * FROM features WHERE status='waiting_on_me' ORDER BY updated_at")]

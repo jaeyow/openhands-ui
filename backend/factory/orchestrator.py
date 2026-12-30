@@ -3,6 +3,7 @@ import asyncio
 import os
 from importlib import resources
 
+from .actions import Action, parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, Profile, RunStatus
 from .store import Store
@@ -25,12 +26,13 @@ class Orchestrator:
         os.makedirs(path, exist_ok=True)
         return path
 
-    async def owner_message(self, feature_id: int, text: str) -> int:
+    async def owner_message(self, feature_id: int, text: str, shown_text: str | None = None) -> int:
         """Record the Owner's message and hand it to the Orchestrator. Returns the event id."""
         if self._store.pending_turns(feature_id):
             raise OrchestratorBusy()
         run = self._store.find_agent_run(feature_id, "orchestrator")
-        event_id = self._store.add_event("chat.owner", "owner", {"text": text}, feature_id=feature_id)
+        event_id = self._store.add_event(
+            "chat.owner", "owner", {"text": shown_text or text}, feature_id=feature_id)
         try:
             if run is None:
                 engine_id = await self._engine.start_run(
@@ -73,10 +75,38 @@ class Orchestrator:
             except EngineError:
                 continue  # engine down for the moment; try again on the next sync
             self._store.update_agent_run(run["id"], usage=info.usage, status="finished")
-            self._store.add_event("chat.orchestrator", "orchestrator", {"text": reply},
-                                  feature_id=turn["feature_id"])
+            visible, actions = parse_reply(reply)
+            applied = [self._apply(turn["feature_id"], a) for a in actions]
+            if not visible and any(applied):
+                visible = "I have drafted the Spec. Please review it on the Spec screen."
+            if visible:
+                self._store.add_event("chat.orchestrator", "orchestrator", {"text": visible},
+                                      feature_id=turn["feature_id"])
             self._store.finish_turn(turn["id"], "done")
             self._store.touch_feature(turn["feature_id"])
+
+    def _apply(self, feature_id: int, action: Action) -> bool:
+        """Validate a proposed action against the Feature's current step, then apply it."""
+        feature = self._store.get_feature(feature_id)
+        if action.name == "propose_spec" and feature["step"] == "interview" and action.body:
+            title = action.attrs.get("title") or feature["title"]
+            spec = self._store.add_spec(feature_id, title, action.body)
+            self._store.set_step(feature_id, "spec_review", "waiting_on_me")
+            self._store.add_event("spec.proposed", "orchestrator",
+                                  {"version": spec["version"], "title": title}, feature_id=feature_id)
+            return True
+        self._store.add_event("action.rejected", "factory",
+                              {"action": action.name, "step": feature["step"]}, feature_id=feature_id)
+        return False
+
+    async def spec_sent_back(self, feature_id: int, reason: str) -> None:
+        """Tell the Orchestrator why the Owner sent the Spec back, so it can revise."""
+        await self.owner_message(
+            feature_id,
+            f"The Owner sent the Spec back with this reason: {reason}\n"
+            "Revise it (ask a question first if you need to) and propose it again.",
+            shown_text=f"Sent the Spec back: {reason}",
+        )
 
     async def run_forever(self, interval: float) -> None:
         while True:

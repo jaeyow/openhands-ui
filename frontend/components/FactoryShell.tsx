@@ -1,11 +1,13 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { api, Feature } from "@/lib/api";
+import Link from "next/link";
+import { api, Feature, NeedsYou } from "@/lib/api";
 import ChatDock from "./ChatDock";
 
 type Ctx = {
   features: Feature[];
+  needsYou: NeedsYou[];
   selected: Feature | null;
   select: (id: number | null) => void;
   refresh: () => Promise<void>;
@@ -21,6 +23,7 @@ export function useFactory(): Ctx {
 
 export default function FactoryShell({ children }: { children: React.ReactNode }) {
   const [features, setFeatures] = useState<Feature[]>([]);
+  const [needsYou, setNeedsYou] = useState<NeedsYou[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     if (typeof window === "undefined") return null;
     return Number(window.localStorage.getItem("selectedFeature")) || null;
@@ -36,8 +39,10 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     let stop = false;
-    const load = () =>
+    const load = () => {
       api.features().then((f) => { if (!stop) setFeatures(f); }).catch(() => { /* retry next tick */ });
+      api.needsYou().then((n) => { if (!stop) setNeedsYou(n); }).catch(() => { /* retry next tick */ });
+    };
     load();
     const t = setInterval(load, 4000);
     return () => { stop = true; clearInterval(t); };
@@ -52,9 +57,18 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
   const selected = features.find((f) => f.id === selectedId) ?? null;
 
   return (
-    <FactoryContext.Provider value={{ features, selected, select, refresh }}>
+    <FactoryContext.Provider value={{ features, needsYou, selected, select, refresh }}>
       <header className="topbar">
-        <h1>Software Factory</h1>
+        <h1><Link href="/">Software Factory</Link></h1>
+        {needsYou.length > 0 && (
+          <Link
+            className="needs-you"
+            href={`/features/${needsYou[0].feature_id}/spec`}
+            onClick={() => select(needsYou[0].feature_id)}
+          >
+            <span className="dot" aria-hidden /> Needs you · {needsYou.length}
+          </Link>
+        )}
         <label className="picker">
           <span className="sr">Feature</span>
           <select

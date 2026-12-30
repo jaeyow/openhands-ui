@@ -28,6 +28,10 @@ class NewFeature(BaseModel):
     idea: str = Field(min_length=1, max_length=4000)
 
 
+class SendBack(BaseModel):
+    reason: str = Field(min_length=1, max_length=4000)
+
+
 class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -157,6 +161,50 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     async def post_message(feature_id: int, body: ChatMessage):
         _feature(feature_id)
         await _send(feature_id, body.text)
+
+    @app.get("/api/features/{feature_id}/spec")
+    async def get_spec(feature_id: int):
+        _feature(feature_id)
+        spec = store.latest_spec(feature_id)
+        if spec is None:
+            raise HTTPException(404, "no spec yet")
+        return spec
+
+    def _pending_spec(feature_id: int) -> dict:
+        feature, spec = _feature(feature_id), store.latest_spec(feature_id)
+        if feature["step"] != "spec_review" or spec is None or spec["status"] != "pending":
+            raise HTTPException(409, "There is no Spec waiting for your decision.")
+        return spec
+
+    @app.post("/api/features/{feature_id}/spec/approve")
+    async def approve_spec(feature_id: int):
+        spec = _pending_spec(feature_id)
+        store.set_spec_status(spec["id"], "approved")
+        store.add_approval(feature_id, "spec", "approved")
+        store.set_step(feature_id, "spec_approved", "active")
+        store.add_event("spec.approved", "owner", {"version": spec["version"]}, feature_id=feature_id)
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/spec/send-back")
+    async def send_back_spec(feature_id: int, body: SendBack):
+        spec = _pending_spec(feature_id)
+        if store.pending_turns(feature_id):  # check first so a refusal changes nothing
+            raise HTTPException(409, "The Orchestrator is still replying; try again in a moment.")
+        store.set_spec_status(spec["id"], "sent_back")
+        store.add_approval(feature_id, "spec", "sent_back", body.reason)
+        store.set_step(feature_id, "interview", "active")
+        store.add_event("spec.sent_back", "owner", {"version": spec["version"], "reason": body.reason},
+                        feature_id=feature_id)
+        try:
+            await orchestrator.spec_sent_back(feature_id, body.reason)
+        except EngineError:
+            pass  # recorded as a chat.error event
+        return store.get_feature(feature_id)
+
+    @app.get("/api/needs-you")
+    async def needs_you():
+        return [{"feature_id": f["id"], "title": f["title"], "kind": "spec", "step": f["step"]}
+                for f in store.features_waiting()]
 
     @app.get("/api/features/{feature_id}/runs")
     async def get_runs(feature_id: int):

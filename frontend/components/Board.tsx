@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useFactory } from "./FactoryShell";
 
 const COLUMNS = [
@@ -32,6 +33,11 @@ export default function Board() {
           <h2>No feature selected</h2>
         )}
       </div>
+      {selected?.step === "spec_review" && (
+        <Link className="banner" href={`/features/${selected.id}/spec`}>
+          The Spec is waiting for your decision. Review it →
+        </Link>
+      )}
       <div className="board" role="list">
         {COLUMNS.map(([key, label]) => (
           <section key={key} className="column" role="listitem" aria-label={label}>
