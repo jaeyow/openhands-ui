@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from factory.app import create_app
-from tests.conftest import FakeEngine
+from tests.fake_engine import FakeEngine
 
 
 def test_health_reports_product_and_engine(client):

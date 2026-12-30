@@ -1,0 +1,17 @@
+[default] status=finished final='DONE' secs=6
+    usage={'prompt_tokens': 24759, 'completion_tokens': 200, 'cache_read_tokens': 12370, 'cache_write_tokens': 0, 'cost_usd': 0.0, 'total_tokens': 37329}
+    events=12 kinds=['ActionEvent', 'ConversationStateUpdateEvent', 'MessageEvent', 'ObservationEvent', 'SystemPromptEvent']
+[claude-code] status=finished final='DONE' secs=6
+    usage={'prompt_tokens': 4, 'completion_tokens': 99, 'cache_read_tokens': 47845, 'cache_write_tokens': 21832, 'cost_usd': 0.0949991, 'total_tokens': 69780}
+    events=14 kinds=['ACPToolCallEvent', 'ActionEvent', 'ConversationStateUpdateEvent', 'MessageEvent', 'ObservationEvent', 'SystemPromptEvent']
+[omp] status=finished final='DONE' secs=6
+    usage={'prompt_tokens': 12604, 'completion_tokens': 106, 'cache_read_tokens': 32134, 'cache_write_tokens': 0, 'cost_usd': 0.0, 'total_tokens': 44844}
+    events=15 kinds=['ACPToolCallEvent', 'ActionEvent', 'ConversationStateUpdateEvent', 'MessageEvent', 'ObservationEvent', 'SystemPromptEvent']
+[pause] before: running
+[pause] pause -> 202
+[pause] status: paused
+[pause] agent activity stopped 6s after pause (soft pause)
+[pause] resume after it settled -> 202 (adapter interrupts once on a conflict)
+[interrupt] interrupt -> 202
+[interrupt] status=paused files stable after interrupt: True (1 files)
+RESULT: PASS

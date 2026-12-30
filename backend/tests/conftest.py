@@ -3,16 +3,7 @@ from fastapi.testclient import TestClient
 
 from factory.app import create_app
 from factory.config import Settings
-
-
-class FakeEngine:
-    """Scripted stand-in for the agent engine; later tickets extend it."""
-
-    def __init__(self, reachable: bool = True):
-        self.reachable = reachable
-
-    async def ping(self) -> bool:
-        return self.reachable
+from tests.fake_engine import FakeEngine
 
 
 @pytest.fixture
@@ -29,5 +20,10 @@ def settings(tmp_path) -> Settings:
 
 
 @pytest.fixture
-def client(settings):
-    return TestClient(create_app(settings, FakeEngine()))
+def engine():
+    return FakeEngine()
+
+
+@pytest.fixture
+def client(settings, engine):
+    return TestClient(create_app(settings, engine))

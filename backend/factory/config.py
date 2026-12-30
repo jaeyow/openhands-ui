@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pydantic import Field, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,7 +28,8 @@ class Settings(BaseSettings):
     # Agent engine and models
     agent_server_url: str
     qwen_endpoint: str = "http://host.docker.internal:8888/v1"
-    orchestrator_profile: str = "Claude-code"
+    orchestrator_profile: str = "claude-code"
+    claude_code_oauth_token: SecretStr = SecretStr("")
 
     # Storage and caps
     database_path: str = "/data/factory.db"

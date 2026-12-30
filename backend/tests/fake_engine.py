@@ -1,0 +1,80 @@
+"""Scripted stand-in for the agent engine, used by every test through the HTTP seam."""
+import itertools
+
+from factory.engine import EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage
+
+
+class FakeEngine:
+    def __init__(self, reachable: bool = True):
+        self.reachable = reachable
+        self.runs: dict[str, dict] = {}
+        self._ids = itertools.count(1)
+        self.calls: list[tuple] = []
+
+    # --- test scripting -------------------------------------------------------------------
+    def finish(self, run_id: str, response: str, usage: Usage | None = None):
+        r = self.runs[run_id]
+        r.update(status=RunStatus.FINISHED, response=response)
+        if usage:
+            r["usage"] = usage
+
+    def fail(self, run_id: str):
+        self.runs[run_id]["status"] = RunStatus.ERROR
+
+    def wind_down(self, run_id: str, polls: int):
+        """After pause, resume raises EngineBusy for this many attempts (soft pause)."""
+        self.runs[run_id]["busy_polls"] = polls
+
+    # --- Engine ---------------------------------------------------------------------------
+    async def ping(self) -> bool:
+        return self.reachable
+
+    async def start_run(self, profile: Profile, workspace_dir: str, prompt: str) -> str:
+        if not self.reachable:
+            raise EngineError("agent server unreachable")
+        run_id = f"run-{next(self._ids)}"
+        self.calls.append(("start", profile, workspace_dir, prompt))
+        self.runs[run_id] = dict(
+            status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0,
+            events=[EngineEvent("e1", "MessageEvent", "t0", "user", f"user: {prompt}")],
+        )
+        return run_id
+
+    def _run(self, run_id: str) -> dict:
+        if run_id not in self.runs:
+            raise EngineError(f"unknown run {run_id}")
+        return self.runs[run_id]
+
+    async def get_run(self, run_id: str) -> RunInfo:
+        r = self._run(run_id)
+        return RunInfo(run_id, r["status"], r["usage"])
+
+    async def final_response(self, run_id: str) -> str | None:
+        return self._run(run_id)["response"]
+
+    async def events(self, run_id: str) -> list[EngineEvent]:
+        return list(self._run(run_id)["events"])
+
+    async def send_message(self, run_id: str, text: str, run: bool = True) -> None:
+        r = self._run(run_id)
+        r["events"].append(EngineEvent(f"e{len(r['events']) + 1}", "MessageEvent", "t", "user", f"user: {text}"))
+        if run:
+            r["status"] = RunStatus.RUNNING
+
+    async def pause(self, run_id: str) -> None:
+        self.calls.append(("pause", run_id))
+        self._run(run_id)["status"] = RunStatus.PAUSED
+
+    async def interrupt(self, run_id: str) -> None:
+        self.calls.append(("interrupt", run_id))
+        r = self._run(run_id)
+        r["status"] = RunStatus.PAUSED
+        r["busy_polls"] = 0
+
+    async def resume(self, run_id: str) -> None:
+        r = self._run(run_id)
+        if r["busy_polls"] > 0:
+            r["busy_polls"] -= 1
+            raise EngineBusy("Conversation already running. Wait for completion or pause first.")
+        self.calls.append(("resume", run_id))
+        r["status"] = RunStatus.RUNNING

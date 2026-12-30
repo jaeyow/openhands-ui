@@ -1,0 +1,93 @@
+"""Engine-neutral types and interface (ADR 0002).
+
+Nothing outside this package may import OpenHands types; everything the factory knows about an
+agent run is expressed with the types below.
+"""
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Protocol
+
+
+class Profile(StrEnum):
+    DEFAULT = "default"          # OpenHands default agent on Qwen4
+    CLAUDE_CODE = "claude-code"
+    OMP = "omp"                  # omp with Qwen4
+
+
+class RunStatus(StrEnum):
+    IDLE = "idle"                # created, nothing running
+    RUNNING = "running"
+    PAUSED = "paused"
+    FINISHED = "finished"
+    ERROR = "error"
+    STUCK = "stuck"
+    WAITING = "waiting"          # waiting for a confirmation or answer
+
+
+@dataclass(frozen=True)
+class Usage:
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+
+    @property
+    def total_tokens(self) -> int:
+        """All tokens processed. Claude Code reports most of them as cache reads and writes."""
+        return (
+            self.prompt_tokens + self.completion_tokens
+            + self.cache_read_tokens + self.cache_write_tokens
+        )
+
+
+@dataclass(frozen=True)
+class RunInfo:
+    run_id: str
+    status: RunStatus
+    usage: Usage = field(default_factory=Usage)
+
+
+@dataclass(frozen=True)
+class EngineEvent:
+    event_id: str
+    kind: str
+    timestamp: str
+    source: str
+    summary: str
+    raw: dict[str, Any] = field(default_factory=dict, compare=False)
+
+
+class EngineError(Exception):
+    """The engine failed or could not be reached."""
+
+
+class EngineBusy(EngineError):
+    """The engine refused because the run is still winding down; retry shortly."""
+
+
+class Engine(Protocol):
+    async def ping(self) -> bool: ...
+
+    async def start_run(
+        self, profile: Profile, workspace_dir: str, prompt: str
+    ) -> str:
+        """Start a run that begins working on `prompt` in `workspace_dir`; return its run id."""
+
+    async def get_run(self, run_id: str) -> RunInfo: ...
+
+    async def final_response(self, run_id: str) -> str | None: ...
+
+    async def events(self, run_id: str) -> list[EngineEvent]:
+        """The complete event history, oldest first."""
+
+    async def send_message(self, run_id: str, text: str, run: bool = True) -> None: ...
+
+    async def pause(self, run_id: str) -> None:
+        """Ask the run to pause. May be soft: poll get_run until it settles."""
+
+    async def interrupt(self, run_id: str) -> None:
+        """Stop the run immediately between steps."""
+
+    async def resume(self, run_id: str) -> None:
+        """Continue a paused or interrupted run. Raises EngineBusy only if it still will not resume."""
