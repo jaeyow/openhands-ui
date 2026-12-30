@@ -35,9 +35,15 @@ export default function PullRequestScreen() {
   return (
     <main className="screen">
       <p><Link href="/">← Board</Link></p>
-      <h2>Pull request{s?.pr ? ` #${s.pr.number}` : ""}</h2>
+      <h2>{s?.local ? "Finished feature" : `Pull request${s?.pr ? ` #${s.pr.number}` : ""}`}</h2>
       {!s && <p className="hint">Loading…</p>}
-      {s && !s.pr && <p className="hint">No pull request yet. The factory opens a draft once the whole feature has been checked.</p>}
+      {s && !s.pr && !s.local && <p className="hint">No pull request yet. The factory opens a draft once the whole feature has been checked.</p>}
+      {s?.local && (
+        <p className="meta">
+          Running without GitHub. The finished feature is on branch <code>{s.local.branch}</code> of <code>{s.local.target}</code>{" "}
+          (based on <code>{s.local.base}</code>). Look at it with git, try the preview below, then approve or send it back.
+        </p>
+      )}
       {s?.pr && (
         <p className="meta">
           {feature?.title} ·{" "}
@@ -97,10 +103,13 @@ export default function PullRequestScreen() {
 
       {waiting && (
         <DecisionBar
-          approveLabel="Approve: mark ready"
+          approveLabel={s?.local ? "Approve" : "Approve: mark ready"}
           onApprove={() => api.approvePr(id)}
           onSendBack={(reason) => api.sendBackPr(id, reason)}
         />
+      )}
+      {s?.local && s.step === "pr_approved" && (
+        <p className="banner done">Approved. The feature stays on branch {s.local.branch}; merge it yourself with git.</p>
       )}
       {s?.pr?.status === "ready" && (
         <p className="banner">Approved. The pull request is marked ready on GitHub. Merging is up to you there.</p>

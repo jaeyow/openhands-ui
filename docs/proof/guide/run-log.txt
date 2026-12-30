@@ -1,0 +1,7 @@
+20:28:44 Spec is waiting
+20:28:49 Tickets are waiting
+20:28:49 building starts; browser stays open this time
+20:30:21 finished feature is waiting for review
+20:30:23 preview link: http://localhost:3800
+20:30:23 preview /health -> 200 "ok"
+20:30:23 DONE

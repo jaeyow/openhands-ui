@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     product_branch: str = "main"
     product_clone_url: str = ""  # default: https://github.com/<product_repo>.git
     product_push_url: str = ""  # default: the clone URL
+    pull_requests: str = "github"      # "github": open a draft PR. "none": only push the branch (a local trial, no GitHub)
     github_token: SecretStr = SecretStr("")  # held by the factory only, never given to agents
     build_command: str
     test_command: str

@@ -167,6 +167,9 @@ async def pr_summary(store: Store, runner, settings, feature: dict) -> dict:
                         "proof": store.list_proofs(t["id"]) and True or False})
     return {
         "pr": pr and {"number": pr["number"], "url": pr["url"], "status": pr["status"], "head": pr["head"], "base": pr["base"]},
+        "local": ({"branch": f"factory/feature-{fid}", "base": settings.product_branch,
+                   "target": settings.product_push_url or settings.product_clone_url or f"github.com/{settings.product_repo}"}
+                  if settings.pull_requests == "none" else None),
         "step": feature["step"], "status": feature["status"],
         "spec": spec and {"title": spec["title"], "markdown": spec["markdown"]},
         "tickets": tickets, "diff_stat": stat, "commits": commits.splitlines(),

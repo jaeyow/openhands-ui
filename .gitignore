@@ -19,3 +19,6 @@ secrets/
 *.p12
 known_hosts
 factory-backup-*/
+
+# Your own settings (may contain secrets)
+local.env
