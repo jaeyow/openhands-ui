@@ -98,6 +98,23 @@ Only the factory holds the GitHub token. Agents never see it.
 
 **A brand-new product:** your first feature should include creating the project skeleton and its tests (say so in your first message), because the factory runs the build and test commands after every ticket and a product with no tests cannot pass them.
 
+## 6b. Use it from your iPad over the tailnet (no Docker)
+
+If the machine is already on your tailnet with Tailscale installed, `tailscale serve` can put the app on HTTPS, reachable only from your tailnet devices:
+
+1. In `local.env` set `FACTORY_REQUIRE_TAILNET=true` (the app then refuses any request that does not come through Tailscale), `FACTORY_PREVIEW_PORT_COUNT=10`, and `FACTORY_PREVIEW_PUBLIC_URL_TEMPLATE=https://<machine>.<tailnet>.ts.net:{port}` (your machine's tailnet name; `tailscale status` shows it). Start with `./scripts/dev-start.sh local.env`; the web app listens on this machine only (127.0.0.1), so Tailscale is the only way in.
+2. Publish the app and the preview ports (add `--socket=...` and `sudo` if your Tailscale needs them):
+
+   ```bash
+   tailscale serve --bg --https=8000 http://127.0.0.1:3000          # the factory: https://<machine>.<tailnet>.ts.net:8000
+   for p in 3800 3801 3802 3803 3804 3805 3806 3807 3808 3809; do tailscale serve --bg --https=$p http://127.0.0.1:$p; done   # previews
+   tailscale serve status
+   ```
+
+3. On the iPad (Tailscale on) open `https://<machine>.<tailnet>.ts.net:8000` in Safari, then Share > Add to Home Screen.
+
+Needs: MagicDNS and HTTPS certificates enabled for your tailnet. Another app may already own the standard HTTPS port (443); pick a free port, as above. Stop publishing with `tailscale serve --https=8000 off`.
+
 ## 7. Running it for real on a server (Docker and Tailscale)
 
 `docker-compose.yml` runs the factory, an agent server and a Tailscale container that puts the app on your tailnet over HTTPS (`README.md`, "Reaching it from your iPad"). That setup has **not been run end to end yet**; see `docs/final-report.md` for exactly what is and is not proven. Try this guide first.

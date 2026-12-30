@@ -25,7 +25,7 @@ done
 
 trap 'kill 0' EXIT
 ( cd backend && uv sync -q && exec uv run uvicorn factory.main:app --host 127.0.0.1 --port "$BACKEND_PORT" ) &
-( cd frontend && npm ci --silent && npm run build --silent && BACKEND_URL="http://127.0.0.1:$BACKEND_PORT" exec npx next start -p "$WEB_PORT" ) &
+( cd frontend && npm ci --silent && npm run build --silent && BACKEND_URL="http://127.0.0.1:$BACKEND_PORT" exec npx next start -H 127.0.0.1 -p "$WEB_PORT" ) &
 echo
 echo "Starting. Open  http://localhost:$WEB_PORT  once both say Ready. Press Ctrl-C to stop."
 wait
