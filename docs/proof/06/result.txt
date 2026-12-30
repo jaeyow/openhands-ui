@@ -1,0 +1,29 @@
+# Result of the real run (feature repo on the server)
+
+$ git log
+c5f4384 Software Factory: Add Usage section to README
+e53537a Software Factory: Add hello script with subprocess test
+5fb0ac1 Software Factory: Add greet function with tests
+aeb71af jaeyow: Initial commit
+
+$ python -m unittest discover -v   (tests written by the Developer agents)
+test_returns_expected_greeting (test_greet.GreetTest.test_returns_expected_greeting) ... ok
+test_returns_string_without_printing (test_greet.GreetTest.test_returns_string_without_printing) ... ok
+test_prints_greeting_and_exits_zero (test_hello.HelloScriptTest.test_prints_greeting_and_exits_zero) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.014s
+
+OK
+
+$ python hello.py
+Hello, factory!
+
+# credentials in any clone's git config:
+none
+
+# agent runs (role profile status tokens cost)
+orchestrator claude-code finished 100047 0.1718691
+developer omp finished 182251 0.0
+developer omp finished 130093 0.0
+developer omp finished 212584 0.0

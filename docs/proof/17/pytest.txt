@@ -1,0 +1,13 @@
+tests/test_importer.py::test_every_real_ticket_file_parses PASSED        [  8%]
+tests/test_importer.py::test_a_malformed_file_is_reported_by_name[no heading here-no '# NN: Title' heading] PASSED [ 16%]
+tests/test_importer.py::test_a_malformed_file_is_reported_by_name[# 3: Title\n\n**Blocked by:** None\n-What to build] PASSED [ 25%]
+tests/test_importer.py::test_importing_the_real_ticket_folder_puts_cards_on_the_board PASSED [ 33%]
+tests/test_importer.py::test_importing_again_is_safe_and_picks_up_edits_without_touching_progress PASSED [ 41%]
+tests/test_importer.py::test_importing_runs_nothing_and_a_start_is_the_owners_decision PASSED [ 50%]
+tests/test_importer.py::test_a_normal_feature_cannot_be_started_this_way PASSED [ 58%]
+tests/test_importer.py::test_folders_outside_the_import_location_or_missing_are_refused[../etc] PASSED [ 66%]
+tests/test_importer.py::test_folders_outside_the_import_location_or_missing_are_refused[/etc] PASSED [ 75%]
+tests/test_importer.py::test_folders_outside_the_import_location_or_missing_are_refused[tickets/../../..] PASSED [ 83%]
+tests/test_importer.py::test_folders_outside_the_import_location_or_missing_are_refused[missing] PASSED [ 91%]
+tests/test_importer.py::test_bad_folders_are_explained PASSED            [100%]
+======================== 12 passed, 2 warnings in 1.81s ========================

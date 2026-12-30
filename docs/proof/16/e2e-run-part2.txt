@@ -1,0 +1,4 @@
+19:05:16 BROWSER OPENED again
+19:05:22 GITHUB: [{"number":2,"draft":true,"head":"factory/feature-1","base":"main","commits":3,"url":"https://github.com/jaeyow/factory-sandbox/pull/2"}]
+19:05:24 GITHUB after approval: {"isDraft":false,"mergedAt":null,"state":"OPEN"}
+19:05:24 DONE

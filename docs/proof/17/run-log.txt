@@ -1,0 +1,3 @@
+first import: Imported: 17 new, 0 updated, 0 unchanged. See the board
+second import: Imported: 0 new, 0 updated, 17 unchanged. See the board
+cards in To do: 17 | in other columns: 0

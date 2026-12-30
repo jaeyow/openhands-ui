@@ -1,0 +1,33 @@
+# Real backup over SSH (rsync) to another 'machine' (a real sshd on 127.0.0.1:2222)
+## Backups recorded by the factory
+status: {'configured': True, 'ok': True, 'last_ok': '2026-12-30T18:47:02.988054+00:00', 'message': 'Backups are up to date.'}
+  1 feature:1 ok 20261230T184702Z 421888 bytes
+## What is on the backup machine
+20261230T184702Z
+factory.db
+manifest.json
+feature-1
+proof files: 28
+## Snapshot list via the CLI
+20261230T184702Z
+## Restore onto a 'new server' (different folders)
+Restored snapshot 20261230T184702Z (taken 2026-12-30T18:47:02.338119+00:00).
+Records: features=1, tickets=5, agent_runs=12, events=91, proofs=28 | proof files: 28
+Start the factory again; unfinished work resumes from where it was.
+## Same data? (live vs restored)
+  features       live=   1  restored=   1  same
+  tickets        live=   5  restored=   5  same
+  agent_runs     live=  12  restored=  12  same
+  events         live=  91  restored=  91  same
+  proofs         live=  28  restored=  28  same
+  run_logs       live=  12  restored=  12  same
+  specs          live=   1  restored=   1  same
+  pull_requests  live=   1  restored=   1  same
+  proof paths now under the new workspaces folder: True
+  restored proof files: 28
+# A second factory started on ONLY the restored data (port 8721)
+feature 1 completed pr_approved - Feature: a greeting page for this tiny Python web app (stand
+tickets: [(1, 'completed'), (2, 'completed'), (3, 'completed')]
+restored screenshot URL: /api/proof/3/file
+GET screenshot -> HTTP 200, 9553 bytes
+/bin/bash: line 11: file: command not found

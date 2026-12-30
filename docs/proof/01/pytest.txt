@@ -1,0 +1,7 @@
+tests/test_config.py::test_loads_from_environment PASSED                 [ 16%]
+tests/test_config.py::test_missing_required_values_give_a_clear_message PASSED [ 33%]
+tests/test_config.py::test_file_values_are_used_and_environment_wins PASSED [ 50%]
+tests/test_config.py::test_missing_config_file_is_reported PASSED        [ 66%]
+tests/test_health.py::test_health_reports_product_and_engine PASSED      [ 83%]
+tests/test_health.py::test_health_shows_engine_down_without_failing PASSED [100%]
+========================= 6 passed, 1 warning in 0.01s =========================

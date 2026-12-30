@@ -1,0 +1,38 @@
+// Second half of the end-to-end run: the Owner comes back and reviews the draft pull request.
+import { chromium } from "playwright-core";
+import { execSync } from "node:child_process";
+const out = process.argv[2] ?? "shots";
+const base = process.env.FACTORY_WEB ?? "http://localhost:3710";
+const featureId = Number(process.env.FEATURE_ID ?? 1);
+const stamp = () => new Date().toISOString().slice(11, 19);
+const log = (...a) => console.log(stamp(), ...a);
+const sh = (cmd) => execSync(cmd, { encoding: "utf8" }).trim();
+// The Owner comes back: review the draft pull request
+const b2 = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox"] });
+const p2 = await (await b2.newContext({ viewport: { width: 1032, height: 1376 }, hasTouch: true })).newPage();
+log("BROWSER OPENED again");
+await p2.goto(base);
+await p2.evaluate((id) => localStorage.setItem("selectedFeature", String(id)), featureId);
+await p2.reload();
+await p2.waitForSelector(".card");
+await p2.waitForTimeout(800);
+await p2.screenshot({ path: `${out}/02-board-after-reopening.png` });
+await p2.goto(`${base}/features/${featureId}/pr`);
+await p2.getByRole("button", { name: /Approve: mark ready/ }).waitFor();
+await p2.waitForTimeout(1500);
+await p2.screenshot({ path: `${out}/03-pr-screen.png`, fullPage: true });
+await p2.goto(`${base}/features/${featureId}/tickets/1?tab=stats`);
+await p2.waitForTimeout(2000);
+await p2.screenshot({ path: `${out}/04-ticket-1-stats.png`, fullPage: true });
+const pr = JSON.parse(sh("gh pr list --repo jaeyow/factory-sandbox --state open --json number,isDraft,headRefName,baseRefName,commits,url --limit 3"));
+log("GITHUB:", JSON.stringify(pr.map((x) => ({ number: x.number, draft: x.isDraft, head: x.headRefName, base: x.baseRefName, commits: x.commits.length, url: x.url }))));
+await p2.goto(`${base}/features/${featureId}/pr`);
+await p2.getByRole("button", { name: /Approve: mark ready/ }).click();
+await p2.waitForURL(base + "/");
+await p2.goto(`${base}/features/${featureId}/pr`);
+await p2.getByText(/marked ready on GitHub/).waitFor();
+await p2.screenshot({ path: `${out}/05-pr-approved.png`, fullPage: true });
+const after = JSON.parse(sh(`gh pr view ${pr[0].number} --repo jaeyow/factory-sandbox --json isDraft,state,mergedAt`));
+log("GITHUB after approval:", JSON.stringify(after));
+await b2.close();
+log("DONE");

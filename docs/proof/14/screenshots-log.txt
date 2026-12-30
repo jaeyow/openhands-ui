@@ -1,0 +1,3 @@
+01-ipad-portrait: display-mode standalone = false, title = Software Factory
+02-ipad-landscape: display-mode standalone = false, title = Software Factory
+03-stranger-gets-403: display-mode standalone = false, title = 

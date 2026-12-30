@@ -1,0 +1,33 @@
+# Real run against GitHub (jaeyow/factory-sandbox, private)
+GITHUB after publish: [{"number":1,"draft":true,"head":"factory/feature-1","base":"web-seed","commits":2,"url":"https://github.com/jaeyow/factory-sandbox/pull/1"}]
+GITHUB after update: [{"number":1,"draft":true,"head":"factory/feature-1","commits":3}]
+GITHUB after approval: {"isDraft":false,"mergedAt":null,"number":1,"state":"OPEN","url":"https://github.com/jaeyow/factory-sandbox/pull/1"}
+
+## Events
+spec.approved {}
+tickets.approved {}
+feature.check_started {}
+feature.built {}
+feature.pushed {'branch': 'factory/feature-1', 'head': 'a8126a4'}
+pr.opened {'number': 1, 'url': 'https://github.com/jaeyow/factory-sandbox/pull/1'}
+pr.sent_back {'reason': "Also change the home page heading to say 'Factory Sandbox!' with an exclamation mark, and update its test."}
+tickets.approved {}
+feature.check_started {}
+feature.built {}
+feature.pushed {'branch': 'factory/feature-1', 'head': '927d190'}
+pr.updated {'number': 1, 'head': '927d190'}
+pr.approved {'number': 1}
+
+## Agent runs (role profile status)
+orchestrator claude-code finished
+developer omp finished
+reviewer claude-code finished
+verifier claude-code finished
+developer omp finished
+reviewer claude-code finished
+verifier claude-code finished
+verifier claude-code finished
+developer claude-code finished
+reviewer claude-code finished
+verifier claude-code finished
+verifier claude-code finished

@@ -1,0 +1,59 @@
+# End-to-end result (real agents, real GitHub, private repo jaeyow/factory-sandbox, Next.js product)
+
+## The code the factory delivered (PR branch, fresh clone, then npm install/test/build)
+fatal: ambiguous argument 'main..HEAD': unknown revision or path not in the working tree.
+Use '--' to separate paths from revisions, like this:
+'git <command> [<revision>...] -- [<file>...]'
+app: globals.css greet layout.tsx page.tsx  app/greet: page.tsx  lib: greet.test.ts greet.ts site.test.ts site.ts 
+ℹ tests 6
+ℹ pass 6
+ℹ fail 0
+✓ Compiled successfully in 982ms
+└ ƒ /greet
+--- README Usage section:
+## Usage
+
+The app has a greeting page at `/greet`:
+
+- `http://localhost:3000/greet` shows `Hello, world!`
+- `http://localhost:3000/greet?name=Ada` shows `Hello, Ada!`
+
+The home page links to it: click the **Say hello** link.
+
+To try it yourself:
+
+```bash
+npm install        # once, to install dependencies
+npm run dev        # start the dev server at http://localhost:3000
+
+## Agent runs, tokens, cost, active time (from the factory's own records)
+  t- orchestrator claude-code  finished      101313 tokens  $0.175  0s
+  t1 developer    omp          finished      467641 tokens  $0.000  91s
+  t1 reviewer     claude-code  finished      121605 tokens  $0.130  12s
+  t1 verifier     claude-code  finished      122135 tokens  $0.134  12s
+  t2 developer    omp          finished      368169 tokens  $0.000  33s
+  t2 reviewer     claude-code  finished      117380 tokens  $0.121  10s
+  t2 verifier     claude-code  finished      168105 tokens  $0.152  25s
+  t3 developer    omp          finished      248829 tokens  $0.000  32s
+  t3 reviewer     claude-code  finished      119781 tokens  $0.126  12s
+  t3 verifier     claude-code  finished      120871 tokens  $0.132  14s
+  t4 verifier     claude-code  finished      124882 tokens  $0.138  14s
+  TOTAL 2,080,711 tokens  $1.11
+
+## One-time events (each exactly once, despite the kill -9)
+  spec.approved                1
+  tickets.approved             1
+  ticket.started               3
+  ticket.developer_finished    3
+  ticket.reviewed              3
+  ticket.verified              4
+  ticket.integrated            3
+  ticket.completed             4
+  feature.pushed               1
+  pr.opened                    1
+  pr.approved                  1
+  run.nudged                   0
+  ticket.round_failed          0
+
+## Conversations on the agent server (expect 1 + 3 developers + 3 reviewers + 4 verifiers = 11)
+  11 conversations: {'You are the Verifier for the W': 1, 'You are the Verifier for ticke': 3, 'You are the Reviewer for ticke': 3, 'You are the Developer on ticke': 3, 'You are the Orchestrator of a ': 1}

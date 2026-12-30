@@ -1,0 +1,516 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    },
+    "3800": {
+      "HTTPS": true
+    },
+    "3801": {
+      "HTTPS": true
+    },
+    "3802": {
+      "HTTPS": true
+    },
+    "3803": {
+      "HTTPS": true
+    },
+    "3804": {
+      "HTTPS": true
+    },
+    "3805": {
+      "HTTPS": true
+    },
+    "3806": {
+      "HTTPS": true
+    },
+    "3807": {
+      "HTTPS": true
+    },
+    "3808": {
+      "HTTPS": true
+    },
+    "3809": {
+      "HTTPS": true
+    },
+    "3810": {
+      "HTTPS": true
+    },
+    "3811": {
+      "HTTPS": true
+    },
+    "3812": {
+      "HTTPS": true
+    },
+    "3813": {
+      "HTTPS": true
+    },
+    "3814": {
+      "HTTPS": true
+    },
+    "3815": {
+      "HTTPS": true
+    },
+    "3816": {
+      "HTTPS": true
+    },
+    "3817": {
+      "HTTPS": true
+    },
+    "3818": {
+      "HTTPS": true
+    },
+    "3819": {
+      "HTTPS": true
+    },
+    "3820": {
+      "HTTPS": true
+    },
+    "3821": {
+      "HTTPS": true
+    },
+    "3822": {
+      "HTTPS": true
+    },
+    "3823": {
+      "HTTPS": true
+    },
+    "3824": {
+      "HTTPS": true
+    },
+    "3825": {
+      "HTTPS": true
+    },
+    "3826": {
+      "HTTPS": true
+    },
+    "3827": {
+      "HTTPS": true
+    },
+    "3828": {
+      "HTTPS": true
+    },
+    "3829": {
+      "HTTPS": true
+    },
+    "3830": {
+      "HTTPS": true
+    },
+    "3831": {
+      "HTTPS": true
+    },
+    "3832": {
+      "HTTPS": true
+    },
+    "3833": {
+      "HTTPS": true
+    },
+    "3834": {
+      "HTTPS": true
+    },
+    "3835": {
+      "HTTPS": true
+    },
+    "3836": {
+      "HTTPS": true
+    },
+    "3837": {
+      "HTTPS": true
+    },
+    "3838": {
+      "HTTPS": true
+    },
+    "3839": {
+      "HTTPS": true
+    },
+    "3840": {
+      "HTTPS": true
+    },
+    "3841": {
+      "HTTPS": true
+    },
+    "3842": {
+      "HTTPS": true
+    },
+    "3843": {
+      "HTTPS": true
+    },
+    "3844": {
+      "HTTPS": true
+    },
+    "3845": {
+      "HTTPS": true
+    },
+    "3846": {
+      "HTTPS": true
+    },
+    "3847": {
+      "HTTPS": true
+    },
+    "3848": {
+      "HTTPS": true
+    },
+    "3849": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://frontend:3000"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3800": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3800"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3801": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3801"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3802": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3802"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3803": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3803"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3804": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3804"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3805": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3805"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3806": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3806"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3807": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3807"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3808": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3808"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3809": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3809"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3810": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3810"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3811": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3811"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3812": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3812"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3813": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3813"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3814": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3814"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3815": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3815"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3816": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3816"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3817": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3817"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3818": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3818"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3819": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3819"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3820": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3820"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3821": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3821"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3822": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3822"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3823": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3823"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3824": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3824"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3825": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3825"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3826": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3826"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3827": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3827"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3828": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3828"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3829": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3829"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3830": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3830"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3831": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3831"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3832": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3832"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3833": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3833"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3834": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3834"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3835": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3835"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3836": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3836"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3837": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3837"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3838": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3838"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3839": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3839"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3840": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3840"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3841": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3841"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3842": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3842"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3843": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3843"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3844": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3844"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3845": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3845"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3846": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3846"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3847": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3847"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3848": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3848"
+        }
+      }
+    },
+    "${TS_CERT_DOMAIN}:3849": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://agent-server:3849"
+        }
+      }
+    }
+  }
+}

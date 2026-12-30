@@ -1,0 +1,19 @@
+# Frontend tailnet lock (next start, FACTORY_REQUIRE_TAILNET=true, allowed login owner@example.com)
+GET /                                              (no identity header)         -> 403
+GET /manifest.webmanifest                          (no identity header)         -> 403
+GET /icons/icon-192.png                            (no identity header)         -> 403
+GET /api/features                                  (no identity header)         -> 403
+GET /api/health                                    (no identity header)         -> 200
+
+GET /                                              -H Tailscale-User-Login:stranger@example.com -> 403
+GET /manifest.webmanifest                          -H Tailscale-User-Login:stranger@example.com -> 403
+GET /icons/icon-192.png                            -H Tailscale-User-Login:stranger@example.com -> 403
+GET /api/features                                  -H Tailscale-User-Login:stranger@example.com -> 403
+GET /api/health                                    -H Tailscale-User-Login:stranger@example.com -> 200
+
+GET /                                              -H Tailscale-User-Login:owner@example.com -> 200
+GET /manifest.webmanifest                          -H Tailscale-User-Login:owner@example.com -> 200
+GET /icons/icon-192.png                            -H Tailscale-User-Login:owner@example.com -> 200
+GET /api/features                                  -H Tailscale-User-Login:owner@example.com -> 200
+GET /api/health                                    -H Tailscale-User-Login:owner@example.com -> 200
+

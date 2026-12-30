@@ -1,0 +1,18 @@
+PASS  page links the web app manifest
+PASS  page has an apple-touch-icon (the iPad home-screen icon)
+PASS  page asks to open full screen from the home screen
+PASS  home-screen title is 'Factory'
+PASS  viewport uses the whole screen (viewport-fit=cover)
+PASS  theme colour set
+PASS  manifest is served as JSON  application/manifest+json
+PASS  display: standalone (no browser bars)  standalone
+PASS  start_url and scope are /
+PASS  has a name and short name  Software Factory / Factory
+PASS  icon /icons/icon-192.png is a real 192x192 PNG (any)  192x192
+PASS  icon /icons/icon-512.png is a real 512x512 PNG (any)  512x512
+PASS  icon /icons/icon-maskable-512.png is a real 512x512 PNG (maskable)  512x512
+PASS  has 192 and 512 icons
+PASS  has a maskable icon
+PASS  apple-icon.png is a 180x180 PNG  180x180
+
+ALL CHECKS PASSED

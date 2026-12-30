@@ -1,0 +1,11 @@
+# Local development without Tailscale: publishes the web app on this machine only and turns the tailnet check off.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build agent-server backend frontend
+services:
+  backend:
+    environment:
+      FACTORY_REQUIRE_TAILNET: "false"
+  frontend:
+    environment:
+      FACTORY_REQUIRE_TAILNET: "false"
+    ports:
+      - "127.0.0.1:${FACTORY_WEB_PORT:-3000}:3000"

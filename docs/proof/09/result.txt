@@ -1,0 +1,45 @@
+# Real run: routing, override and escalation (from the factory's own records)
+
+## Tickets as the Orchestrator proposed them (kind/risk/size/clarity) and the agent chosen
+#1 Add /greet page with render_greet                code/none/small/clear -> now: claude-code | override: None
+     reason: escalated from omp to claude-code after 1 failed rounds (last failure: gate)
+#2 Count greetings and show the count on the home p code/data/medium/clear -> now: omp | override: omp
+     reason: Owner override: Keeping this one cheap; I will check it myself.
+#3 Document greetings in the README                 writing/none/small/clear -> now: omp | override: None
+     reason: omp with Qwen4: writing task
+
+## Events that show the decisions
+t1 STARTED on omp: omp with Qwen4: small, clear, testable code task
+t2 OWNER OVERRIDE -> omp: Keeping this one cheap; I will check it myself.
+t1 ROUND FAILED (gate, round 1 on omp): '`if [ "$(basename "$PWD")" = ticket-1 ] && [ -n "$FACTORY_GATE" ] && [ ! -e /tmp/factory-gate-once-demo ]; the'
+t1 ESCALATED omp -> claude-code after 1 round(s): escalated from omp to claude-code after 1 failed rounds (last failure: gate)
+t1 COMPLETED
+t2 STARTED on omp: Owner override: Keeping this one cheap; I will check it myself.
+t2 COMPLETED
+t3 STARTED on omp: omp with Qwen4: writing task
+t3 COMPLETED
+
+## Agent runs (ticket role profile status tokens cost reason)
+None orchestrator claude-code finished 101858 0.181 | orchestrator is always Claude Code unless configured otherwise
+1 developer omp escalated 194510 0.0 | omp with Qwen4: small, clear, testable code task
+1 developer claude-code finished 125635 0.134 | escalated from omp to claude-code after 1 failed rounds (last failure: gate)
+1 reviewer claude-code finished 78937 0.119 | review always uses the strongest reviewer profile
+1 verifier claude-code finished 119783 0.133 | verification always uses the strongest profile
+2 developer omp finished 484626 0.0 | Owner override: Keeping this one cheap; I will check it myself.
+2 reviewer claude-code finished 80563 0.125 | review always uses the strongest reviewer profile
+2 verifier claude-code finished 162785 0.144 | verification always uses the strongest profile
+3 developer omp finished 228795 0.0 | omp with Qwen4: writing task
+3 reviewer claude-code finished 79792 0.13 | review always uses the strongest reviewer profile
+3 verifier claude-code finished 161804 0.144 | verification always uses the strongest profile
+
+## Final product (feature repo)
+05ce09f Document /greet page and greeting counter in README
+09d4435 Refresh compiled bytecode after build and tests pass
+7de9d8d Add persistent greeting counter and show count on home page
+6e7ed1f Refresh compiled bytecode after build and tests pass
+68b7a9c Add /greet page with render_greet
+18fd970 Seed: tiny web app
+aeb71af Initial commit
+Ran 10 tests in 0.002s
+
+OK

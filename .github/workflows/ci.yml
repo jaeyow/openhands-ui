@@ -1,0 +1,69 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+# Least privilege: these jobs only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+        working-directory: backend
+      - run: uv run pytest -v
+        working-directory: backend
+
+  frontend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run lint
+        working-directory: frontend
+      - run: npx tsc --noEmit
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+
+  stack-smoke:
+    # Builds the factory images and starts the app services natively on each architecture (without Tailscale).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: uname -m
+      - run: cp .env.example .env
+      - run: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build --wait --wait-timeout 180 backend frontend
+      - name: Health through the frontend proxy
+        run: |
+          curl -fsS http://localhost:3000/api/health | tee health.json
+          python3 -c "import json;d=json.load(open('health.json'));assert d['status']=='ok'"
+          curl -fsS http://localhost:3000 | grep -q "Software Factory"
+      - if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.dev.yml logs --no-color | tail -50
+
+  agent-image:
+    # The agent sandbox image (official OpenHands agent server plus git and a browser). Unverified until this job passes.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build ./agent-server -t factory-agent-server
+      - run: docker run --rm --entrypoint sh factory-agent-server -c 'uname -m; git --version; (chromium --version || chromium-browser --version) 2>&1 | head -1'

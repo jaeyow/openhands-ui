@@ -1,0 +1,1 @@
+['feature.created', 'chat.owner', 'spec.proposed', 'chat.orchestrator', 'spec.approved', 'chat.owner', 'tickets.proposed', 'chat.orchestrator', 'tickets.sent_back', 'chat.owner', 'tickets.proposed', 'chat.orchestrator', 'tickets.approved']
