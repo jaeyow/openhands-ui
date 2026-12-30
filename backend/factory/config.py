@@ -68,8 +68,15 @@ class Settings(BaseSettings):
     tailnet_name: str = ""                 # e.g. tail1234.ts.net
     tailscale_hostname: str = "factory"
 
-    # Backup (used by a later ticket)
+    # Backup: another machine over SSH ("user@host:/path") or a local folder. Empty = no backup (the app says so).
     backup_target: str = ""
+    backup_ssh_key: str = ""               # path to a private key file (mounted into the container)
+    backup_ssh_port: int = 22
+    backup_ssh_options: str = "-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/data/known_hosts"
+    backup_time_utc: str = "02:30"         # nightly
+    backup_keep_snapshots: int = 30
+    backup_retry_minutes: int = 15         # after a failed backup
+    log_retention_days: int = 90
 
 
 def _derive(settings: "Settings") -> "Settings":

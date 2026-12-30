@@ -28,6 +28,7 @@ export type PrSummary = {
   verification: { verdict: string; notes: string } | null;
   preview: { status: string; port: number; url: string } | null;
 };
+export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -48,6 +49,8 @@ const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
 export const api = {
+  backups: () => fetch("/api/backups", { cache: "no-store" }).then((r) => json<{ status: BackupStatus }>(r)),
+  backupNow: () => post("/api/backups/run").then((r) => (r.ok ? undefined : json<never>(r))),
   pr: (id: number) => fetch(`/api/features/${id}/pr`, { cache: "no-store" }).then((r) => json<PrSummary>(r)),
   approvePr: (id: number) => act(`/api/features/${id}/pr/approve`),
   sendBackPr: (id: number, reason: string) => act(`/api/features/${id}/pr/send-back`, { reason }),

@@ -379,3 +379,34 @@ class Store:
     def features_publishing(self) -> list[dict]:
         return [self._feature(r) for r in self.db.query(
             "SELECT * FROM features WHERE step='publishing' AND status='active' ORDER BY id")]
+
+    # --- backups -------------------------------------------------------------------------------
+    def start_backup(self, reason: str, target: str, at: str) -> int:
+        return self.db.execute("INSERT INTO backups (reason, status, target, started_at) VALUES (?,'running',?,?)",
+                               (reason, target, at)).lastrowid
+
+    def finish_backup(self, backup_id: int, ok: bool, at: str, snapshot: str | None = None, size: int | None = None,
+                      error: str | None = None) -> None:
+        self.db.execute(
+            "UPDATE backups SET status=?, snapshot=?, bytes=?, error=?, finished_at=? WHERE id=?",
+            ("ok" if ok else "failed", snapshot, size, self._redactor.redact(error) if error else None, at, backup_id))
+
+    def list_backups(self, limit: int = 30) -> list[dict]:
+        return [dict(r) for r in self.db.query("SELECT * FROM backups ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def last_backup(self, status: str | None = None, reason_like: str | None = None) -> dict | None:
+        sql, params = "SELECT * FROM backups WHERE 1=1", []
+        if status:
+            sql, params = sql + " AND status=?", params + [status]
+        if reason_like:
+            sql, params = sql + " AND reason LIKE ?", params + [reason_like]
+        r = self.db.one(sql + " ORDER BY id DESC LIMIT 1", tuple(params))
+        return dict(r) if r else None
+
+    def features_needing_backup(self) -> list[dict]:
+        """Features that finished (completed or abandoned) and have no successful backup of that moment yet."""
+        rows = self.db.query(
+            "SELECT * FROM features WHERE status IN ('completed','abandoned') AND id NOT IN"
+            " (SELECT CAST(substr(reason, 9) AS INTEGER) FROM backups WHERE status='ok' AND reason LIKE 'feature:%')"
+            " ORDER BY id")
+        return [self._feature(r) for r in rows]

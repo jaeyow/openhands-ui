@@ -164,3 +164,5 @@ th { background: #eef1f6; white-space: nowrap; }
 /* full-screen web app on the iPad: keep clear of the notch/home bar */
 .topbar { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 .content { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+
+.banner.backup { background: #ffe9b8; color: #7a4b00; font-weight: 500; }

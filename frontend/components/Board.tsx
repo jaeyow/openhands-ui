@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, Ticket } from "@/lib/api";
 import AttentionPanel from "./AttentionPanel";
+import BackupBanner from "./BackupBanner";
 import ControlBar from "./ControlBar";
 import { useFactory } from "./FactoryShell";
 
@@ -40,6 +41,7 @@ export default function Board() {
   }, [featureId]);
   return (
     <main>
+      <BackupBanner />
       <div className="feature-head">
         {selected ? (
           <>

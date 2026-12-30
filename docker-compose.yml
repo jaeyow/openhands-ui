@@ -22,6 +22,8 @@ services:
     volumes:
       - factory-data:/data
       - workspaces:/workspaces
+      # The SSH private key for the backup machine (a file on the server; /dev/null = none yet).
+      - ${FACTORY_BACKUP_KEY_FILE:-/dev/null}:/run/secrets/backup_key:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/api/health', timeout=3)"]
       interval: 15s

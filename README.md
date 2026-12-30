@@ -59,3 +59,24 @@ and `FACTORY_TAILNET_ALLOWED_LOGINS` can narrow it to named logins.
 
 If you change the preview ports, regenerate the Tailscale config: `python3 tailscale/make_serve_config.py <first> <count>`.
 For local development without Tailscale use `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`.
+
+## Backups, restore and log retention
+
+- **Backup:** every night (`FACTORY_BACKUP_TIME_UTC`) and after each finished feature, the factory copies a consistent
+  snapshot of its database plus the proof files (text proof redacted again) to `FACTORY_BACKUP_TARGET` with rsync over SSH,
+  into `snapshots/<timestamp>/` (renamed into place only when complete; the newest 30 are kept). A failed backup is
+  recorded, shown on the board and retried after 15 minutes. "Back up now": `POST /api/backups/run`.
+  One-time setup: make an SSH key pair, put the public key in the backup machine's `authorized_keys`, set
+  `FACTORY_BACKUP_TARGET` and `FACTORY_BACKUP_KEY_FILE` in `.env`.
+- **Restore** (stop the stack first; the data folder must be empty or you pass `--force`):
+
+  ```bash
+  docker compose run --rm --no-deps backend python -m factory.backup list backup@nas:/srv/backups/factory
+  docker compose run --rm --no-deps backend python -m factory.backup restore backup@nas:/srv/backups/factory
+  docker compose up -d      # unfinished work resumes from where the backup was taken
+  ```
+
+  Add `--snapshot <name>` for an older one. The restore checks the snapshot's checksum and integrity, and re-points the
+  recorded file paths if the workspaces folder moved.
+- **Retention:** raw log text (agent event streams, gate output, failure details, preview and test logs) is removed after
+  `FACTORY_LOG_RETENTION_DAYS` (90). Every record, event, run, cost and screenshot is kept forever; only the raw text is replaced by a note.

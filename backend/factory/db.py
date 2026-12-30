@@ -201,6 +201,35 @@ MIGRATIONS = [
     ALTER TABLE features ADD COLUMN wait_until TEXT;
     ALTER TABLE features ADD COLUMN wait_reason TEXT;
     """,
+    # 14: backups, and retention of raw logs (records stay forever; only the raw text is removed)
+    """
+    CREATE TABLE backups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('running','ok','failed')),
+        snapshot TEXT,
+        target TEXT,
+        bytes INTEGER,
+        error TEXT,
+        started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        finished_at TEXT
+    );
+    ALTER TABLE run_logs ADD COLUMN purged_at TEXT;
+    ALTER TABLE proofs ADD COLUMN purged_at TEXT;
+    DROP TRIGGER events_no_update;
+    -- Events stay append-only. The one allowed change: the big raw-text fields of a few event kinds can be
+    -- replaced by retention after 90 days. Nothing else in an event may ever change.
+    CREATE TRIGGER events_no_update BEFORE UPDATE ON events
+    WHEN NOT (
+        OLD.id = NEW.id AND OLD.kind = NEW.kind AND OLD.ts = NEW.ts AND OLD.actor = NEW.actor
+        AND OLD.feature_id IS NEW.feature_id AND OLD.ticket_id IS NEW.ticket_id
+        AND OLD.kind IN ('ticket.gate','ticket.round_failed','ticket.developer_finished',
+                         'ticket.review_unclear','ticket.verify_unclear')
+        AND json_remove(OLD.data,'$.output','$.detail','$.summary','$.reply')
+          = json_remove(NEW.data,'$.output','$.detail','$.summary','$.reply')
+    )
+    BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+    """,
 ]
 
 
@@ -232,6 +261,15 @@ class Database:
     def one(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
         rows = self.query(sql, params)
         return rows[0] if rows else None
+
+    def snapshot(self, path: str) -> None:
+        """A consistent copy of the whole database, safe to take while the app is running."""
+        with self._lock:
+            dest = sqlite3.connect(path)
+            try:
+                self._conn.backup(dest)
+            finally:
+                dest.close()
 
     def close(self) -> None:
         self._conn.close()

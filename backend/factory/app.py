@@ -9,6 +9,8 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
+from . import retention
+from .backup import Backup, BackupError
 from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
@@ -61,16 +63,31 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     )
 
     secrets = [settings.claude_code_oauth_token.get_secret_value()]
-    store = Store(Database(settings.database_path), Redactor(secrets))
+    redactor = Redactor(secrets)
+    store = Store(Database(settings.database_path), redactor)
+    backup = Backup(store, settings, redactor)
     orchestrator = Orchestrator(store, engine, settings)
     github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
     runner = Runner(store, engine, settings, github)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        housekeeping = {"next": 0.0}
+
+        async def housekeeping_pass():
+            """Raw-log retention every 6 hours, and the backup schedule (cheap to check, so often)."""
+            import time
+            now = time.monotonic()
+            if now >= housekeeping["next"]:
+                housekeeping["next"] = now + 30
+                if now >= housekeeping.get("purge_at", 0):
+                    housekeeping["purge_at"] = now + 6 * 3600
+                    retention.purge(store, settings.log_retention_days)
+                await backup.tick()
+
         async def work():
             while True:
-                for step in (orchestrator.sync, runner.tick):
+                for step in (orchestrator.sync, runner.tick, housekeeping_pass):
                     try:
                         await step()
                     except Exception:  # keep the worker alive; the next pass retries
@@ -89,6 +106,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     app.state.store = store
     app.state.runner = runner
     app.state.orchestrator = orchestrator
+    app.state.backup = backup
 
     allowed = {x.strip().lower() for x in settings.tailnet_allowed_logins.split(",") if x.strip()}
 
@@ -115,6 +133,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             "status": "ok",
             "product": {"repo": settings.product_repo, "branch": settings.product_branch},
             "engine": {"reachable": await engine.ping()},
+            "backup": backup.status(),
         }
 
     # Diagnostic access to the engine; later tickets drive it from the workflow, not from here.
@@ -418,8 +437,12 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         proof = store.get_proof(proof_id)
         root = os.path.realpath(settings.workspaces_dir)
         path = os.path.realpath(proof["path"]) if proof else ""
+        if proof and proof.get("purged_at"):
+            raise HTTPException(410, f"This raw log was removed after the {settings.log_retention_days}-day retention period.")
         if not proof or not path.startswith(root + os.sep) or not os.path.isfile(path):
             raise HTTPException(404, "no such proof file")
+        if proof.get("purged_at"):
+            raise HTTPException(410, f"This raw log was removed after the {settings.log_retention_days}-day retention period.")
         if proof["kind"] == "screenshot":
             return FileResponse(path)
         with open(path, errors="replace") as f:  # text proof is redacted again on the way out
@@ -493,6 +516,21 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
+
+    # --- backups ---------------------------------------------------------------------------------
+    @app.get("/api/backups")
+    async def list_backups():
+        return {"status": backup.status(), "backups": store.list_backups()}
+
+    @app.post("/api/backups/run", status_code=202)
+    async def run_backup_now():
+        try:
+            result = await backup.run("manual")
+        except BackupError as exc:
+            raise HTTPException(409 if not backup.configured() else 502, str(exc))
+        except Exception as exc:
+            raise HTTPException(502, f"The backup failed: {exc}")
+        return result
 
     @app.get("/api/needs-you")
     async def needs_you():
