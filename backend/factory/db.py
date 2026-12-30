@@ -1,0 +1,116 @@
+"""SQLite storage with numbered migrations. Events are append-only, enforced by the database."""
+import sqlite3
+import threading
+from pathlib import Path
+
+MIGRATIONS = [
+    # 1: core schema
+    """
+    CREATE TABLE features (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active'
+            CHECK (status IN ('active','waiting_on_me','paused','abandoned','completed')),
+        step TEXT NOT NULL DEFAULT 'interview',
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE TABLE tickets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        seq INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        stage TEXT NOT NULL DEFAULT 'todo'
+            CHECK (stage IN ('todo','in_progress','reviewing','verifying','completed')),
+        route_profile TEXT,
+        route_reason TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE TABLE agent_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        ticket_id INTEGER REFERENCES tickets(id),
+        role TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        model TEXT NOT NULL DEFAULT '',
+        engine_run_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'running',
+        route_reason TEXT NOT NULL DEFAULT '',
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        ended_at TEXT
+    );
+    CREATE TABLE events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER REFERENCES features(id),
+        ticket_id INTEGER REFERENCES tickets(id),
+        ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX events_feature ON events(feature_id, id);
+    CREATE TRIGGER events_no_update BEFORE UPDATE ON events
+        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+    CREATE TRIGGER events_no_delete BEFORE DELETE ON events
+        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
+    CREATE TABLE approvals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        kind TEXT NOT NULL CHECK (kind IN ('spec','tickets','pull_request')),
+        decision TEXT NOT NULL CHECK (decision IN ('approved','sent_back')),
+        reason TEXT NOT NULL DEFAULT '',
+        ts TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
+    # 2: orchestrator chat turns, so a restart can pick up a reply that is still pending
+    """
+    CREATE TABLE chat_turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        agent_run_id INTEGER NOT NULL REFERENCES agent_runs(id),
+        owner_event_id INTEGER NOT NULL REFERENCES events(id),
+        baseline_events INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','failed'))
+    );
+    """,
+]
+
+
+class Database:
+    def __init__(self, path: str):
+        if path != ":memory:":
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA foreign_keys=ON")
+        self._lock = threading.RLock()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        with self._lock:
+            version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            for i, script in enumerate(MIGRATIONS[version:], start=version + 1):
+                self._conn.executescript("BEGIN;" + script + f"PRAGMA user_version={i};COMMIT;")
+
+    def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, params)
+
+    def query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(sql, params).fetchall()
+
+    def one(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+        rows = self.query(sql, params)
+        return rows[0] if rows else None
+
+    def close(self) -> None:
+        self._conn.close()

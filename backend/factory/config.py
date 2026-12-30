@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     qwen_endpoint: str = "http://host.docker.internal:8888/v1"
     orchestrator_profile: str = "claude-code"
     claude_code_oauth_token: SecretStr = SecretStr("")
+    engine_poll_seconds: float = 2.0
 
     # Storage and caps
     database_path: str = "/data/factory.db"

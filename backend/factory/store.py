@@ -1,0 +1,96 @@
+"""All reads and writes of factory state. Everything stored passes through the redactor."""
+import json
+from typing import Any
+
+from .db import Database
+from .redact import Redactor
+
+
+class Store:
+    def __init__(self, db: Database, redactor: Redactor):
+        self.db = db
+        self._redactor = redactor
+
+    # --- events (append-only) -------------------------------------------------------------
+    def add_event(self, kind: str, actor: str, data: dict[str, Any] | None = None,
+                  feature_id: int | None = None, ticket_id: int | None = None) -> int:
+        payload = self._redactor.redact(json.dumps(data or {}))
+        cur = self.db.execute(
+            "INSERT INTO events (feature_id, ticket_id, kind, actor, data) VALUES (?,?,?,?,?)",
+            (feature_id, ticket_id, kind, actor, payload),
+        )
+        return cur.lastrowid
+
+    def list_events(self, feature_id: int, kinds: tuple[str, ...] | None = None) -> list[dict]:
+        sql = "SELECT * FROM events WHERE feature_id=?"
+        params: list[Any] = [feature_id]
+        if kinds:
+            sql += f" AND kind IN ({','.join('?' * len(kinds))})"
+            params += list(kinds)
+        rows = self.db.query(sql + " ORDER BY id", tuple(params))
+        return [self._event(r) for r in rows]
+
+    @staticmethod
+    def _event(r) -> dict:
+        return {"id": r["id"], "ts": r["ts"], "kind": r["kind"], "actor": r["actor"],
+                "feature_id": r["feature_id"], "ticket_id": r["ticket_id"],
+                "data": json.loads(r["data"])}
+
+    # --- features -------------------------------------------------------------------------
+    def create_feature(self, title: str) -> dict:
+        cur = self.db.execute("INSERT INTO features (title) VALUES (?)", (self._redactor.redact(title),))
+        fid = cur.lastrowid
+        self.add_event("feature.created", "owner", {"title": title}, feature_id=fid)
+        return self.get_feature(fid)
+
+    def get_feature(self, feature_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM features WHERE id=?", (feature_id,))
+        return dict(r) if r else None
+
+    def list_features(self) -> list[dict]:
+        return [dict(r) for r in self.db.query("SELECT * FROM features ORDER BY id DESC")]
+
+    def touch_feature(self, feature_id: int) -> None:
+        self.db.execute(
+            "UPDATE features SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+            (feature_id,))
+
+    # --- agent runs -----------------------------------------------------------------------
+    def create_agent_run(self, feature_id: int, role: str, profile: str, engine_run_id: str,
+                         ticket_id: int | None = None, model: str = "", route_reason: str = "") -> int:
+        return self.db.execute(
+            "INSERT INTO agent_runs (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (feature_id, ticket_id, role, profile, model, engine_run_id, route_reason)).lastrowid
+
+    def get_agent_run(self, run_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM agent_runs WHERE id=?", (run_id,))
+        return dict(r) if r else None
+
+    def find_agent_run(self, feature_id: int, role: str) -> dict | None:
+        r = self.db.one("SELECT * FROM agent_runs WHERE feature_id=? AND role=? ORDER BY id DESC LIMIT 1",
+                        (feature_id, role))
+        return dict(r) if r else None
+
+    def update_agent_run(self, run_id: int, *, usage, status: str | None = None, ended: bool = False) -> None:
+        self.db.execute(
+            "UPDATE agent_runs SET prompt_tokens=?, completion_tokens=?, cache_read_tokens=?,"
+            " cache_write_tokens=?, cost_usd=?, status=COALESCE(?, status),"
+            " ended_at=CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE ended_at END WHERE id=?",
+            (usage.prompt_tokens, usage.completion_tokens, usage.cache_read_tokens,
+             usage.cache_write_tokens, usage.cost_usd, status, 1 if ended else 0, run_id))
+
+    # --- chat turns -----------------------------------------------------------------------
+    def create_turn(self, feature_id: int, agent_run_id: int, owner_event_id: int, baseline: int) -> int:
+        return self.db.execute(
+            "INSERT INTO chat_turns (feature_id, agent_run_id, owner_event_id, baseline_events)"
+            " VALUES (?,?,?,?)", (feature_id, agent_run_id, owner_event_id, baseline)).lastrowid
+
+    def pending_turns(self, feature_id: int | None = None) -> list[dict]:
+        sql, params = "SELECT * FROM chat_turns WHERE status='pending'", ()
+        if feature_id is not None:
+            sql, params = sql + " AND feature_id=?", (feature_id,)
+        return [dict(r) for r in self.db.query(sql + " ORDER BY id", params)]
+
+    def finish_turn(self, turn_id: int, status: str) -> None:
+        self.db.execute("UPDATE chat_turns SET status=? WHERE id=?", (status, turn_id))

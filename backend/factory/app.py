@@ -1,10 +1,16 @@
+import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
+from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
+from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
+from .redact import Redactor
+from .store import Store
 
 
 class StartRun(BaseModel):
@@ -18,6 +24,14 @@ class Message(BaseModel):
     run: bool = True
 
 
+class NewFeature(BaseModel):
+    idea: str = Field(min_length=1, max_length=4000)
+
+
+class ChatMessage(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+
+
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
     """Build the app. Tests pass a fake engine; production builds the real one from config."""
     settings = settings or load_settings()
@@ -25,7 +39,18 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         settings.agent_server_url, settings.claude_code_oauth_token.get_secret_value()
     )
 
-    app = FastAPI(title="Software Factory")
+    secrets = [settings.claude_code_oauth_token.get_secret_value()]
+    store = Store(Database(settings.database_path), Redactor(secrets))
+    orchestrator = Orchestrator(store, engine, settings)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        worker = asyncio.create_task(orchestrator.run_forever(settings.engine_poll_seconds))
+        yield
+        worker.cancel()
+
+    app = FastAPI(title="Software Factory", lifespan=lifespan)
+    app.state.store = store
 
     @app.get("/api/health")
     async def health():
@@ -85,5 +110,63 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             return handler
         app.add_api_route(f"/api/engine/runs/{{run_id}}/{action}", make(action),
                           methods=["POST"], status_code=202, name=action)
+
+    # --- features and the Orchestrator chat ------------------------------------------------
+    def _feature(feature_id: int) -> dict:
+        feature = store.get_feature(feature_id)
+        if feature is None:
+            raise HTTPException(404, "no such feature")
+        return feature
+
+    async def _send(feature_id: int, text: str) -> None:
+        try:
+            await orchestrator.owner_message(feature_id, text)
+        except OrchestratorBusy:
+            raise HTTPException(409, "The Orchestrator is still replying; wait for its answer.")
+        except EngineError:
+            pass  # recorded as a chat.error event; the Owner sees it in the chat
+
+    @app.post("/api/features", status_code=201)
+    async def create_feature(body: NewFeature):
+        title = " ".join(body.idea.split())[:80]
+        feature = store.create_feature(title)
+        await _send(feature["id"], body.idea)
+        return feature
+
+    @app.get("/api/features")
+    async def list_features():
+        return store.list_features()
+
+    @app.get("/api/features/{feature_id}")
+    async def get_feature(feature_id: int):
+        return _feature(feature_id)
+
+    @app.get("/api/features/{feature_id}/chat")
+    async def get_chat(feature_id: int):
+        _feature(feature_id)
+        await orchestrator.sync(feature_id)
+        return {
+            "messages": [
+                {"id": e["id"], "ts": e["ts"], "from": e["actor"], "kind": e["kind"], "text": e["data"]["text"]}
+                for e in store.list_events(feature_id, CHAT_KINDS)
+            ],
+            "pending": bool(store.pending_turns(feature_id)),
+        }
+
+    @app.post("/api/features/{feature_id}/messages", status_code=202)
+    async def post_message(feature_id: int, body: ChatMessage):
+        _feature(feature_id)
+        await _send(feature_id, body.text)
+
+    @app.get("/api/features/{feature_id}/runs")
+    async def get_runs(feature_id: int):
+        _feature(feature_id)
+        return [dict(r) for r in store.db.query(
+            "SELECT * FROM agent_runs WHERE feature_id=? ORDER BY id", (feature_id,))]
+
+    @app.get("/api/features/{feature_id}/events")
+    async def get_events(feature_id: int):
+        _feature(feature_id)
+        return store.list_events(feature_id)
 
     return app

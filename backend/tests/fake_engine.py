@@ -10,10 +10,12 @@ class FakeEngine:
         self.runs: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.calls: list[tuple] = []
+        self.stale_after_message = False  # status keeps saying finished right after a message
 
     # --- test scripting -------------------------------------------------------------------
     def finish(self, run_id: str, response: str, usage: Usage | None = None):
         r = self.runs[run_id]
+        r["events"].append(EngineEvent(f"e{len(r['events']) + 1}", "MessageEvent", "t", "agent", f"agent: {response}"))
         r.update(status=RunStatus.FINISHED, response=response)
         if usage:
             r["usage"] = usage
@@ -58,7 +60,7 @@ class FakeEngine:
     async def send_message(self, run_id: str, text: str, run: bool = True) -> None:
         r = self._run(run_id)
         r["events"].append(EngineEvent(f"e{len(r['events']) + 1}", "MessageEvent", "t", "user", f"user: {text}"))
-        if run:
+        if run and not self.stale_after_message:
             r["status"] = RunStatus.RUNNING
 
     async def pause(self, run_id: str) -> None:
