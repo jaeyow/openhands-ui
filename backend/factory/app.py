@@ -4,6 +4,8 @@ from dataclasses import asdict
 
 import os
 
+from urllib.parse import urlparse
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
@@ -123,6 +125,31 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         login = tailnet_login(request)
         return bool(login) and (not allowed or login.lower() in allowed)
 
+    extra_origins = {x.strip().lower() for x in settings.allowed_origins.split(",") if x.strip()}
+
+    def cross_site(request: Request) -> bool:
+        """Is this a state-changing request that a page on another website could have caused?
+
+        The browser attaches Origin (and Sec-Fetch-Site) to such requests and a page cannot forge or remove them.
+        The Owner's own screens send our own origin; curl, tests and the server-side proxy send none."""
+        if request.method in ("GET", "HEAD", "OPTIONS"):
+            return False
+        site = request.headers.get("sec-fetch-site")
+        if site and site not in ("same-origin", "none"):
+            return True
+        origin = request.headers.get("origin")
+        if origin is None:
+            return False
+        host = (urlparse(origin).netloc or "").lower()
+        mine = {request.headers.get(h, "").lower() for h in ("x-factory-public-host", "x-forwarded-host", "host")}
+        return not host or (host not in mine and origin.lower() not in extra_origins)
+
+    @app.middleware("http")
+    async def no_cross_site_changes(request: Request, call_next):
+        if cross_site(request):
+            return JSONResponse({"detail": "Refused: this looks like a cross-site request."}, status_code=403)
+        return await call_next(request)
+
     @app.middleware("http")
     async def only_the_tailnet(request: Request, call_next):
         """Everything except the bare health check needs a tailnet identity (and, if set, an allowed login)."""
@@ -141,12 +168,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             "backup": backup.status(),
         }
 
-    # Diagnostic access to the engine; later tickets drive it from the workflow, not from here.
+    # Diagnostic access to the raw engine. OFF by default: these start agents with any prompt in any folder.
+    def _diagnostics():
+        if not settings.enable_diagnostics:
+            raise HTTPException(404, "Not found")
+
     def _translate(exc: EngineError) -> HTTPException:
         return HTTPException(409 if isinstance(exc, EngineBusy) else 502, str(exc))
 
     @app.post("/api/engine/runs", status_code=201)
     async def start_run(body: StartRun):
+        _diagnostics()
         try:
             return {"run_id": await engine.start_run(body.profile, body.workspace_dir, body.prompt)}
         except EngineError as exc:
@@ -154,6 +186,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
 
     @app.get("/api/engine/runs/{run_id}")
     async def get_run(run_id: str):
+        _diagnostics()
         try:
             info = await engine.get_run(run_id)
             final = await engine.final_response(run_id)
@@ -164,6 +197,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
 
     @app.get("/api/engine/runs/{run_id}/events")
     async def run_events(run_id: str):
+        _diagnostics()
         try:
             events = await engine.events(run_id)
         except EngineError as exc:
@@ -176,6 +210,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
 
     @app.post("/api/engine/runs/{run_id}/messages", status_code=202)
     async def send_message(run_id: str, body: Message):
+        _diagnostics()
         try:
             await engine.send_message(run_id, body.text, body.run)
         except EngineError as exc:
@@ -184,6 +219,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     for action in ("pause", "interrupt", "resume"):
         def make(action: str):
             async def handler(run_id: str):
+                _diagnostics()
                 try:
                     await getattr(engine, action)(run_id)
                 except EngineError as exc:

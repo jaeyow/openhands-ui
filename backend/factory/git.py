@@ -1,19 +1,72 @@
 """Git operations. The factory's GitHub token is used here and nowhere an agent can see it."""
 import asyncio
+import base64
 import os
 import re
 import shutil
-from urllib.parse import quote
 
 
 class GitError(Exception):
     pass
 
 
-async def run_git(*args: str, cwd: str | None = None) -> str:
+# The factory runs git inside clones that agents can write to. An agent could plant a command in a clone's
+# config, hooks or attributes so that git would run it later, inside the factory (which holds the GitHub token).
+# Two layers stop that: the repository is reset to a known-good config with no hooks before git touches it, and
+# every command is run with the dangerous settings forced off. (The strongest fix, running these git commands
+# inside the sandbox, remains a future step; see docs/security-review.md.)
+HARDEN = [
+    "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.pager=cat",
+    "-c", "credential.helper=", "-c", "core.askPass=", "-c", "diff.external=", "-c", "protocol.ext.allow=never",
+    "-c", "core.sshCommand=ssh -o BatchMode=yes", "-c", "gc.auto=0",
+]
+_SAFE_REMOTE = re.compile(r"^[^\s!;|&$`<>]+$")
+
+
+def sanitize_repo(repo: str) -> None:
+    """Rewrite a repository's config to a minimal known-good one and remove hooks and attribute overrides.
+
+    Only the remote's URL survives (if it looks like a plain URL or path). Refuses a `.git` that is not a real
+    directory (a file or symlink there can redirect git elsewhere)."""
+    dot = os.path.join(repo, ".git")
+    if not os.path.lexists(dot):
+        return  # not a work tree (a bare repository, or not created yet)
+    if os.path.islink(dot) or not os.path.isdir(dot):
+        raise GitError(f"{repo}/.git is not a real directory; refusing to run git there")
+    url = ""
+    try:
+        m = re.search(r'\[remote "origin"\][^\[]*?\burl\s*=\s*(.+)', open(os.path.join(dot, "config")).read())
+        if m and _SAFE_REMOTE.match(m.group(1).strip()) and not m.group(1).strip().startswith("ext::"):
+            url = m.group(1).strip()
+    except OSError:
+        pass
+    config = ("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n"
+              "[user]\n\tname = Software Factory\n\temail = factory@localhost\n")
+    if url:
+        config += f'[remote "origin"]\n\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+    with open(os.path.join(dot, "config"), "w") as f:
+        f.write(config)
+    for name in ("config.worktree", "info/attributes", "commondir"):
+        try:
+            os.remove(os.path.join(dot, name))
+        except OSError:
+            pass
+    hooks = os.path.join(dot, "hooks")
+    if os.path.isdir(hooks):
+        for name in os.listdir(hooks):
+            try:
+                os.remove(os.path.join(hooks, name))
+            except OSError:
+                pass
+
+
+async def run_git(*args: str, cwd: str | None = None, env: dict[str, str] | None = None) -> str:
+    if cwd:
+        sanitize_repo(cwd)
     proc = await asyncio.create_subprocess_exec(
-        "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        env={"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "HOME": "/tmp", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+        "git", *HARDEN, *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        env={"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/tmp",
+             "PATH": "/usr/local/bin:/usr/bin:/bin", **(env or {})},
     )
     out, err = await proc.communicate()
     if proc.returncode != 0:
@@ -22,20 +75,23 @@ async def run_git(*args: str, cwd: str | None = None) -> str:
 
 
 def _scrub(text: str) -> str:
-    return re.sub(r"(https://[^:/@\s]+:)[^@\s]+@", r"\1***@", text)
+    text = re.sub(r"(https://[^:/@\s]+:)[^@\s]+@", r"\1***@", text)
+    return re.sub(r"(?i)(authorization:\s*(?:basic|bearer)\s+)\S+", r"\1***", text)
 
 
-def authenticated(url: str, token: str) -> str:
-    """Embed the token for one clone. Only https GitHub URLs get a token."""
+def auth_env(url: str, token: str) -> dict[str, str]:
+    """The token for one GitHub https command, passed as an environment variable (not on the command line,
+    where every process on the machine could read it, and not in the URL, which git would write to its config)."""
     if token and url.startswith("https://github.com/"):
-        return url.replace("https://", f"https://x-access-token:{quote(token, safe='')}@", 1)
-    return url
+        basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraheader",
+                "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"}
+    return {}
 
 
 async def clone_product(url: str, token: str, dest: str, branch: str) -> None:
-    """Clone the product, then strip the token from the stored remote."""
-    await run_git("clone", "--branch", branch, authenticated(url, token), dest)
-    await run_git("remote", "set-url", "origin", url, cwd=dest)
+    """Clone the product. The token is used for this one command only and is never written anywhere."""
+    await run_git("clone", "--branch", branch, url, dest, env=auth_env(url, token))
 
 
 async def _fresh_partial(dest: str) -> str:
@@ -75,6 +131,7 @@ async def commits_ahead(repo: str, base_ref: str) -> list[str]:
 
 async def integrate(feature_repo: str, ticket_repo: str, ticket_branch: str, feature_branch: str) -> str:
     """Fast-forward the feature branch to the ticket's work. Returns the new head."""
+    sanitize_repo(ticket_repo)  # fetching runs git inside the agent's clone too
     await run_git("fetch", ticket_repo, f"{ticket_branch}:refs/heads/{ticket_branch}", cwd=feature_repo)
     await run_git("checkout", feature_branch, cwd=feature_repo)
     await run_git("merge", "--ff-only", ticket_branch, cwd=feature_repo)
@@ -83,4 +140,4 @@ async def integrate(feature_repo: str, ticket_repo: str, ticket_branch: str, fea
 
 async def push_branch(repo: str, url: str, token: str, branch: str) -> None:
     """Push the feature branch with the factory's own token. Never forced; pushing what is already there is a no-op."""
-    await run_git("push", authenticated(url, token), f"{branch}:{branch}", cwd=repo)
+    await run_git("push", url, f"{branch}:{branch}", cwd=repo, env=auth_env(url, token))

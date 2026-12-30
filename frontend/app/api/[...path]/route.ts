@@ -8,6 +8,7 @@ async function proxy(req: Request, ctx: { params: Promise<{ path: string[] }> })
   const url = new URL(req.url);
   const target = `${backend}/api/${path.join("/")}${url.search}`;
   const headers = new Headers(req.headers);
+  headers.set("x-factory-public-host", req.headers.get("host") ?? "");  // for the backend's cross-site check
   headers.delete("host");
   const init: RequestInit & { duplex?: "half" } = {
     method: req.method,

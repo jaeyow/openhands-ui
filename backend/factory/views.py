@@ -88,9 +88,9 @@ async def changes(store: Store, ticket: dict, workspace: str) -> dict:
         return {"available": False, "commits": [], "files": [], "stat": "", "diff": "", "truncated": False}
     base = ticket["base_sha"]
     log = await git.run_git("log", "--format=%h\t%s", f"{base}..HEAD", cwd=workspace)
-    stat = await git.run_git("diff", "--stat", f"{base}..HEAD", cwd=workspace)
-    names = await git.run_git("diff", "--name-status", f"{base}..HEAD", cwd=workspace)
-    diff = await git.run_git("diff", f"{base}..HEAD", cwd=workspace)
+    stat = await git.run_git("diff", "--no-ext-diff", "--no-textconv", "--stat", f"{base}..HEAD", cwd=workspace)
+    names = await git.run_git("diff", "--no-ext-diff", "--no-textconv", "--name-status", f"{base}..HEAD", cwd=workspace)
+    diff = await git.run_git("diff", "--no-ext-diff", "--no-textconv", f"{base}..HEAD", cwd=workspace)
     return {
         "available": True,
         "commits": [dict(zip(("sha", "subject"), ln.split("\t", 1))) for ln in log.splitlines() if ln],
@@ -157,7 +157,7 @@ async def pr_summary(store: Store, runner, settings, feature: dict) -> dict:
     if os.path.isdir(repo):
         try:
             base = f"origin/{settings.product_branch}"
-            stat = store.redact(await git.run_git("diff", "--stat", f"{base}..HEAD", cwd=repo))
+            stat = store.redact(await git.run_git("diff", "--no-ext-diff", "--no-textconv", "--stat", f"{base}..HEAD", cwd=repo))
             commits = store.redact(await git.run_git("log", "--format=%h %s", f"{base}..HEAD", cwd=repo))
         except git.GitError:
             pass

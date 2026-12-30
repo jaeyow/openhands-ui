@@ -1,6 +1,7 @@
 """Opt-in check of the real agent server through the factory's own HTTP API.
 
-Usage: FACTORY_URL=http://localhost:8710 python scripts/real_engine_check.py
+Usage: FACTORY_ENABLE_DIAGNOSTICS=true on the factory, then
+       FACTORY_URL=http://localhost:8710 python scripts/real_engine_check.py   (the /api/engine/* endpoints are off by default)
 Starts a tiny run on each profile, waits for it, then exercises pause, interrupt and resume.
 """
 import os

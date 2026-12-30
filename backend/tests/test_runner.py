@@ -176,10 +176,14 @@ def test_the_ticket_clone_holds_no_credentials(live_settings, product_url, tmp_p
 
 
 def test_the_token_is_only_added_to_github_https_urls_and_scrubbed_from_errors():
-    assert git.authenticated("https://github.com/o/r.git", "tok") == "https://x-access-token:tok@github.com/o/r.git"
-    assert git.authenticated("/local/path", "tok") == "/local/path"
-    assert git.authenticated("https://github.com/o/r.git", "") == "https://github.com/o/r.git"
+    import base64
+    env = git.auth_env("https://github.com/o/r.git", "tok")
+    assert env["GIT_CONFIG_KEY_0"] == "http.extraheader"
+    assert base64.b64decode(env["GIT_CONFIG_VALUE_0"].split()[-1]).decode() == "x-access-token:tok"
+    assert git.auth_env("/local/path", "tok") == {} and git.auth_env("https://github.com/o/r.git", "") == {}
+    assert git.auth_env("https://evil.example/o/r.git", "tok") == {}              # never sent to another host
     assert "tok123" not in git._scrub("fatal: https://x-access-token:tok123@github.com/o/r.git denied")
+    assert "Zm9v" not in git._scrub("error: Authorization: Basic Zm9vYmFy was rejected")
 
 
 def test_a_developer_that_commits_nothing_stops_the_build_and_asks_the_owner(live, engine):

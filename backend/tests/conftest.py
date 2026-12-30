@@ -19,6 +19,7 @@ def settings(tmp_path) -> Settings:
         agent_server_url="http://agent:8000",
         database_path=str(tmp_path / "factory.db"),
         workspaces_dir=str(tmp_path / "ws"),
+        enable_diagnostics=True,
     )
 
 

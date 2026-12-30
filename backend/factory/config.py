@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     # Access: the app lives on the Owner's tailnet (ADR 0005). Tailscale adds the caller's identity to each request.
     require_tailnet: bool = False          # on in the compose setup; off for local development
     tailnet_allowed_logins: str = ""       # optional: comma-separated tailnet logins allowed in; empty = any tailnet member
+    allowed_origins: str = ""              # extra web origins allowed to make changes, comma-separated (normally none)
+    enable_diagnostics: bool = False       # raw agent-engine endpoints (/api/engine/*); off: they can start any agent anywhere
     tailnet_name: str = ""                 # e.g. tail1234.ts.net
     tailscale_hostname: str = "factory"
 

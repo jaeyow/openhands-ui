@@ -30,3 +30,17 @@ def parse_reply(reply: str) -> tuple[str, list[Action]]:
     # An unterminated block means the agent was cut off: never show half a spec in the chat.
     visible = re.sub(r"<factory-action.*", "", visible, flags=re.S).strip()
     return visible, actions
+
+
+def final_action(reply: str, name: str) -> Action | None:
+    """The verdict of a Reviewer or Verifier: only the LAST block, and only if the reply ends with it.
+
+    The first block cannot be trusted: a Developer could plant a fake `approve` block in code or a comment, and a
+    Reviewer that quotes it would put it early in its reply. The genuine verdict is the closing line."""
+    blocks = list(_BLOCK.finditer(reply))
+    if not blocks:
+        return None
+    last = blocks[-1]
+    if reply[last.end():].strip() or last["name"] != name:
+        return None
+    return Action(last["name"], last["body"].strip(), dict(_ATTR.findall(last["attrs"])))

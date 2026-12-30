@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from . import git
-from .actions import parse_reply
+from .actions import final_action, parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, EngineNotFound, Profile, RunInfo, RunStatus, agent_replied
 from .github import GitHubError, PullRequests
@@ -494,10 +494,9 @@ class Runner:
         reply = await self._engine.final_response(run["engine_run_id"]) or ""
         # The run is marked finished only after its verdict has been acted on, so a crash replays the verdict.
         await self._restore_if_touched(feature, ticket, workspace, run)
-        _, actions = parse_reply(reply)
-        verdicts = [a for a in actions if a.name == "review_verdict"]
-        verdict = verdicts[0].attrs.get("verdict") if verdicts else None
-        comments = verdicts[0].body if verdicts else ""
+        found = final_action(reply, "review_verdict")
+        verdict = found.attrs.get("verdict") if found else None
+        comments = found.body if found else ""
         if verdict not in ("approve", "changes") or (verdict == "changes" and not comments):
             if not self._seen(fid, ticket, "ticket.review_unclear", run=run["engine_run_id"]):
                 unclear = self._store.count_events(fid, "ticket.review_unclear", ticket["id"]) + 1
@@ -707,10 +706,9 @@ class Runner:
         if log:
             self._write_proof(feature, ticket, "log", "preview.log", log)
         self._collect_proof(feature, ticket)
-        _, actions = parse_reply(reply)
-        found = [a for a in actions if a.name == "verify_verdict"]
-        verdict = found[0].attrs.get("verdict") if found else None
-        notes = found[0].body if found else ""
+        found = final_action(reply, "verify_verdict")
+        verdict = found.attrs.get("verdict") if found else None
+        notes = found.body if found else ""
         if verdict not in ("pass", "fail") or (verdict == "fail" and not notes):
             if not self._seen(fid, ticket, "ticket.verify_unclear", run=run["engine_run_id"]):
                 unclear = self._store.count_events(fid, "ticket.verify_unclear", ticket["id"]) + 1
