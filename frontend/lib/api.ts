@@ -2,6 +2,9 @@ export type Feature = { id: number; title: string; status: string; step: string;
 export type ChatMessage = { id: number; ts: string; from: string; kind: string; text: string };
 export type Spec = { id: number; feature_id: number; version: number; title: string; markdown: string; status: string };
 export type NeedsYou = { feature_id: number; title: string; kind: string; step: string };
+export type PlannedTicket = { seq: number; title: string; blocked_by: number[]; kind: string; risk: string; what_to_build: string; acceptance: string[] };
+export type TicketSet = { id: number; version: number; status: string; tickets: PlannedTicket[] };
+export type Ticket = { id: number; seq: number; title: string; stage: string; blocked_by: number[]; kind: string; risk: string; route_profile: string | null };
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -17,6 +20,10 @@ const post = (url: string, body?: unknown) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
+  ticketSet: (id: number) => fetch(`/api/features/${id}/ticket-set`, { cache: "no-store" }).then((r) => json<TicketSet>(r)),
+  approveTicketSet: (id: number) => post(`/api/features/${id}/ticket-set/approve`).then((r) => json<Feature>(r)),
+  sendBackTicketSet: (id: number, reason: string) => post(`/api/features/${id}/ticket-set/send-back`, { reason }).then((r) => json<Feature>(r)),
+  tickets: (id: number) => fetch(`/api/features/${id}/tickets`, { cache: "no-store" }).then((r) => json<Ticket[]>(r)),
   needsYou: () => fetch("/api/needs-you", { cache: "no-store" }).then((r) => json<NeedsYou[]>(r)),
   spec: (id: number) => fetch(`/api/features/${id}/spec`, { cache: "no-store" }).then((r) => json<Spec>(r)),
   approveSpec: (id: number) => post(`/api/features/${id}/spec/approve`).then((r) => json<Feature>(r)),

@@ -93,6 +93,23 @@ MIGRATIONS = [
         UNIQUE (feature_id, version)
     );
     """,
+    # 4: proposed ticket sets (pending until approved) and richer tickets
+    """
+    CREATE TABLE ticket_sets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        version INTEGER NOT NULL,
+        markdown TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','sent_back')),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE (feature_id, version)
+    );
+    ALTER TABLE tickets ADD COLUMN set_id INTEGER REFERENCES ticket_sets(id);
+    ALTER TABLE tickets ADD COLUMN blocked_by TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE tickets ADD COLUMN kind TEXT NOT NULL DEFAULT 'code';
+    ALTER TABLE tickets ADD COLUMN risk TEXT NOT NULL DEFAULT 'none';
+    ALTER TABLE tickets ADD COLUMN acceptance TEXT NOT NULL DEFAULT '[]';
+    """,
 ]
 
 

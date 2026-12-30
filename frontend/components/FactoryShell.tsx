@@ -31,7 +31,9 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
 
   const refresh = useCallback(async () => {
     try {
-      setFeatures(await api.features());
+      const [f, n] = await Promise.all([api.features(), api.needsYou()]);
+      setFeatures(f);
+      setNeedsYou(n);
     } catch {
       /* the next poll retries */
     }
@@ -63,7 +65,8 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
         {needsYou.length > 0 && (
           <Link
             className="needs-you"
-            href={`/features/${needsYou[0].feature_id}/spec`}
+            href={needsYou[0].kind === "tickets" ? `/features/${needsYou[0].feature_id}/tickets`
+              : needsYou[0].kind === "spec" ? `/features/${needsYou[0].feature_id}/spec` : "/"}
             onClick={() => select(needsYou[0].feature_id)}
           >
             <span className="dot" aria-hidden /> Needs you · {needsYou.length}

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api, Ticket } from "@/lib/api";
 import { useFactory } from "./FactoryShell";
 
 const COLUMNS = [
@@ -21,6 +23,19 @@ const STATUS_LABEL: Record<string, string> = {
 
 export default function Board() {
   const { selected } = useFactory();
+  const featureId = selected?.id ?? null;
+  const [loaded, setLoaded] = useState<{ id: number | null; tickets: Ticket[] }>({ id: null, tickets: [] });
+  const tickets = loaded.id === featureId ? loaded.tickets : [];
+
+  useEffect(() => {
+    if (featureId === null) return;
+    let stop = false;
+    const load = () =>
+      api.tickets(featureId).then((t) => { if (!stop) setLoaded({ id: featureId, tickets: t }); }).catch(() => { /* retry */ });
+    load();
+    const t = setInterval(load, 3000);
+    return () => { stop = true; clearInterval(t); };
+  }, [featureId]);
   return (
     <main>
       <div className="feature-head">
@@ -38,11 +53,26 @@ export default function Board() {
           The Spec is waiting for your decision. Review it →
         </Link>
       )}
+      {selected?.step === "tickets_review" && (
+        <Link className="banner" href={`/features/${selected.id}/tickets`}>
+          The Ticket set is waiting for your decision. Review it →
+        </Link>
+      )}
       <div className="board" role="list">
         {COLUMNS.map(([key, label]) => (
           <section key={key} className="column" role="listitem" aria-label={label}>
-            <h3>{label} <span className="count">0</span></h3>
-            <p className="empty">No tickets</p>
+            <h3>{label} <span className="count">{tickets.filter((t) => t.stage === key).length}</span></h3>
+            {tickets.filter((t) => t.stage === key).map((t) => (
+              <article key={t.id} className="card">
+                <strong>#{t.seq} {t.title}</strong>
+                <span className="tags">
+                  <span className="tag">{t.kind}</span>
+                  {t.risk !== "none" && <span className="tag risk">risk: {t.risk}</span>}
+                  {t.blocked_by.length > 0 && <span className="tag">after {t.blocked_by.join(", ")}</span>}
+                </span>
+              </article>
+            ))}
+            {tickets.filter((t) => t.stage === key).length === 0 && <p className="empty">No tickets</p>}
           </section>
         ))}
       </div>

@@ -63,7 +63,7 @@ def test_approval_moves_the_feature_on_and_is_recorded(client, engine):
     r = client.post(f"/api/features/{fid}/spec/approve")
     assert r.status_code == 200
     f = feature(client, fid)
-    assert f["step"] == "spec_approved" and f["status"] == "active"
+    assert f["step"] == "tickets_drafting" and f["status"] == "active"
     assert client.get(f"/api/features/{fid}/spec").json()["status"] == "approved"
     assert client.get("/api/needs-you").json() == []
     row = client.app.state.store.db.one("SELECT kind, decision FROM approvals")
@@ -99,12 +99,14 @@ def test_a_spec_proposed_at_the_wrong_step_is_rejected(client, engine):
     fid = start(client, engine)
     propose(client, engine, fid)
     client.post(f"/api/features/{fid}/spec/approve")
+    engine.finish("run-1", "Understood, drafting tickets.")
+    client.get(f"/api/features/{fid}/chat")
     client.post(f"/api/features/{fid}/messages", json={"text": "one more thing"})
     propose(client, engine, fid, reply_with_spec("Another!", body="## Problem Statement\nSneaky"))
     assert client.get(f"/api/features/{fid}/spec").json()["version"] == 1
     kinds = [e["kind"] for e in client.get(f"/api/features/{fid}/events").json()]
     assert "action.rejected" in kinds
-    assert feature(client, fid)["step"] == "spec_approved"
+    assert feature(client, fid)["step"] == "tickets_drafting"
 
 
 def test_an_unterminated_spec_block_creates_nothing(client, engine):

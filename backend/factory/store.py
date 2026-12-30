@@ -122,3 +122,37 @@ class Store:
     def features_waiting(self) -> list[dict]:
         return [dict(r) for r in self.db.query(
             "SELECT * FROM features WHERE status='waiting_on_me' ORDER BY updated_at")]
+
+    # --- ticket sets and tickets ---------------------------------------------------------
+    def add_ticket_set(self, feature_id: int, markdown: str) -> dict:
+        r = self.db.one("SELECT COALESCE(MAX(version),0)+1 AS v FROM ticket_sets WHERE feature_id=?", (feature_id,))
+        self.db.execute("INSERT INTO ticket_sets (feature_id, version, markdown) VALUES (?,?,?)",
+                        (feature_id, r["v"], self._redactor.redact(markdown)))
+        return self.latest_ticket_set(feature_id)
+
+    def latest_ticket_set(self, feature_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM ticket_sets WHERE feature_id=? ORDER BY version DESC LIMIT 1", (feature_id,))
+        return dict(r) if r else None
+
+    def set_ticket_set_status(self, set_id: int, status: str) -> None:
+        self.db.execute("UPDATE ticket_sets SET status=? WHERE id=?", (status, set_id))
+
+    def create_tickets(self, feature_id: int, set_id: int, planned: list) -> None:
+        for t in planned:
+            self.db.execute(
+                "INSERT INTO tickets (feature_id, seq, title, body, set_id, blocked_by, kind, risk, acceptance)"
+                " VALUES (?,?,?,?,?,?,?,?,?)",
+                (feature_id, t.seq, self._redactor.redact(t.title), self._redactor.redact(t.what_to_build),
+                 set_id, json.dumps(t.blocked_by), t.kind, t.risk,
+                 self._redactor.redact(json.dumps(t.acceptance))))
+
+    @staticmethod
+    def _ticket(r) -> dict:
+        d = dict(r)
+        d["blocked_by"] = json.loads(d["blocked_by"])
+        d["acceptance"] = json.loads(d["acceptance"])
+        return d
+
+    def list_tickets(self, feature_id: int) -> list[dict]:
+        return [self._ticket(r) for r in self.db.query(
+            "SELECT * FROM tickets WHERE feature_id=? ORDER BY seq", (feature_id,))]

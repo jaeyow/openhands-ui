@@ -139,5 +139,5 @@ def test_state_survives_a_restart_and_a_pending_reply_is_still_collected(setting
 def test_the_database_schema_is_versioned(client):
     db = client.app.state.store.db
     tables = {r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert {"features", "tickets", "agent_runs", "events", "approvals", "chat_turns", "specs"} <= tables
-    assert db.one("PRAGMA user_version")[0] == 3
+    assert {"features", "tickets", "agent_runs", "events", "approvals", "chat_turns", "specs", "ticket_sets"} <= tables
+    assert db.one("PRAGMA user_version")[0] == 4

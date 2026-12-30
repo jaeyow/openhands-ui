@@ -11,6 +11,7 @@ from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .store import Store
+from .tickets_plan import parse_ticket_set
 
 
 class StartRun(BaseModel):
@@ -181,8 +182,12 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         spec = _pending_spec(feature_id)
         store.set_spec_status(spec["id"], "approved")
         store.add_approval(feature_id, "spec", "approved")
-        store.set_step(feature_id, "spec_approved", "active")
+        store.set_step(feature_id, "tickets_drafting", "active")
         store.add_event("spec.approved", "owner", {"version": spec["version"]}, feature_id=feature_id)
+        try:
+            await orchestrator.spec_approved(feature_id)  # asks the Orchestrator for the Ticket set
+        except (EngineError, OrchestratorBusy):
+            pass  # recorded as a chat.error event; the Owner can ask it in the chat
         return store.get_feature(feature_id)
 
     @app.post("/api/features/{feature_id}/spec/send-back")
@@ -201,10 +206,62 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             pass  # recorded as a chat.error event
         return store.get_feature(feature_id)
 
+    # --- ticket set -------------------------------------------------------------------------
+    def _set_view(ts: dict) -> dict:
+        planned = parse_ticket_set(ts["markdown"])
+        return {"id": ts["id"], "version": ts["version"], "status": ts["status"],
+                "tickets": [asdict(t) for t in planned]}
+
+    @app.get("/api/features/{feature_id}/ticket-set")
+    async def get_ticket_set(feature_id: int):
+        _feature(feature_id)
+        ts = store.latest_ticket_set(feature_id)
+        if ts is None:
+            raise HTTPException(404, "no ticket set yet")
+        return _set_view(ts)
+
+    def _pending_set(feature_id: int) -> dict:
+        feature, ts = _feature(feature_id), store.latest_ticket_set(feature_id)
+        if feature["step"] != "tickets_review" or ts is None or ts["status"] != "pending":
+            raise HTTPException(409, "There is no Ticket set waiting for your decision.")
+        return ts
+
+    @app.post("/api/features/{feature_id}/ticket-set/approve")
+    async def approve_ticket_set(feature_id: int):
+        ts = _pending_set(feature_id)
+        store.create_tickets(feature_id, ts["id"], parse_ticket_set(ts["markdown"]))
+        store.set_ticket_set_status(ts["id"], "approved")
+        store.add_approval(feature_id, "tickets", "approved")
+        store.set_step(feature_id, "tickets_approved", "active")
+        store.add_event("tickets.approved", "owner", {"version": ts["version"]}, feature_id=feature_id)
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/ticket-set/send-back")
+    async def send_back_ticket_set(feature_id: int, body: SendBack):
+        ts = _pending_set(feature_id)
+        if store.pending_turns(feature_id):
+            raise HTTPException(409, "The Orchestrator is still replying; try again in a moment.")
+        store.set_ticket_set_status(ts["id"], "sent_back")
+        store.add_approval(feature_id, "tickets", "sent_back", body.reason)
+        store.set_step(feature_id, "tickets_drafting", "active")
+        store.add_event("tickets.sent_back", "owner", {"version": ts["version"], "reason": body.reason},
+                        feature_id=feature_id)
+        try:
+            await orchestrator.tickets_sent_back(feature_id, body.reason)
+        except EngineError:
+            pass
+        return store.get_feature(feature_id)
+
+    @app.get("/api/features/{feature_id}/tickets")
+    async def list_tickets(feature_id: int):
+        _feature(feature_id)
+        return store.list_tickets(feature_id)
+
     @app.get("/api/needs-you")
     async def needs_you():
-        return [{"feature_id": f["id"], "title": f["title"], "kind": "spec", "step": f["step"]}
-                for f in store.features_waiting()]
+        kinds = {"spec_review": "spec", "tickets_review": "tickets"}
+        return [{"feature_id": f["id"], "title": f["title"], "kind": kinds.get(f["step"], "attention"),
+                 "step": f["step"]} for f in store.features_waiting()]
 
     @app.get("/api/features/{feature_id}/runs")
     async def get_runs(feature_id: int):

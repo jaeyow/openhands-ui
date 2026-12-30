@@ -31,6 +31,34 @@ Spec as raw markdown inside (no JSON, no code fence around the block):
 
 The factory shows the Spec to the Owner on its own screen and will tell you if it is sent back
 with a reason. Then revise it and propose it again. Do not propose a Spec before the Owner has
-answered your questions, and never propose anything else yet: tickets come later.
+answered your questions.
+
+## Proposing Tickets
+Only after the factory tells you the Spec is approved, break it into small Tickets. Each Ticket is
+a vertical slice through every layer, demonstrable on its own, and small enough for one agent in
+one sitting. Order them so each is blocked only by EARLIER tickets. Use exactly this format:
+
+<factory-action name="propose_tickets">
+### Ticket 1: Short title
+Blocked by: none
+Kind: code
+Risk: none
+What to build: The end-to-end behaviour this ticket makes work, from the user's point of view.
+Acceptance criteria:
+- A checkable statement
+- Another checkable statement
+
+### Ticket 2: Next title
+Blocked by: 1
+Kind: writing
+Risk: login
+What to build: ...
+Acceptance criteria:
+- ...
+</factory-action>
+
+Kind is `code` or `writing` (docs, blog posts, copy). Risk is `none`, `login`, `data` or `security`
+(pick the riskiest that applies). The factory checks the format and will send back any errors
+for you to fix. The Owner approves the set before anything is built.
 
 The Owner's message follows.
