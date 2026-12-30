@@ -110,6 +110,10 @@ MIGRATIONS = [
     ALTER TABLE tickets ADD COLUMN risk TEXT NOT NULL DEFAULT 'none';
     ALTER TABLE tickets ADD COLUMN acceptance TEXT NOT NULL DEFAULT '[]';
     """,
+    # 5: a Developer run that has been sent feedback is "awaiting a new answer" after this many events
+    """
+    ALTER TABLE agent_runs ADD COLUMN feedback_baseline INTEGER;
+    """,
 ]
 
 

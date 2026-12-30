@@ -184,3 +184,15 @@ class Store:
         r = self.db.one("SELECT * FROM specs WHERE feature_id=? AND status='approved' ORDER BY version DESC LIMIT 1",
                         (feature_id,))
         return dict(r) if r else None
+
+    def set_feedback_baseline(self, run_id: int, baseline: int | None) -> None:
+        self.db.execute("UPDATE agent_runs SET feedback_baseline=? WHERE id=?", (baseline, run_id))
+
+    def count_events(self, feature_id: int, kind: str, ticket_id: int | None = None) -> int:
+        sql, params = "SELECT COUNT(*) c FROM events WHERE feature_id=? AND kind=?", [feature_id, kind]
+        if ticket_id is not None:
+            sql, params = sql + " AND ticket_id=?", params + [ticket_id]
+        return self.db.one(sql, tuple(params))["c"]
+
+    def set_run_status(self, run_id: int, status: str) -> None:
+        self.db.execute("UPDATE agent_runs SET status=? WHERE id=?", (status, run_id))

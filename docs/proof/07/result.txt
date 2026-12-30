@@ -1,0 +1,28 @@
+# Real run: gate and review results (from the factory's events)
+t1 ticket.started
+t1 GATE build passed=True exit=0 cmd='python -m compileall -q .'
+t1 GATE test  passed=True exit=0 cmd='python -m unittest discover'
+t1 ticket.review_started
+t1 REVIEW verdict=approve comments='greet() and unittest tests meet all acceptance criteria; 3 tests pass, no scope creep.'
+t1 ticket.completed
+t2 ticket.started
+t2 GATE build passed=True exit=0 cmd='python -m compileall -q .'
+t2 GATE test  passed=True exit=0 cmd='python -m unittest discover'
+t2 ticket.review_started
+t2 REVIEW verdict=approve comments='hello.py and test_hello.py meet all acceptance criteria; python -m unittest passes (4 tests), no scope creep.'
+t2 ticket.completed
+
+# agent runs (role profile status tokens cost)
+orchestrator claude-code finished 99418 0.1671
+developer omp finished 209184 0.0
+reviewer claude-code finished 77841 0.121
+developer omp finished 187667 0.0
+reviewer claude-code finished 78804 0.124
+
+# product tests run by hand on the final feature repo
+e98138a Add hello script with subprocess test
+6ac28fd Add greet function with unittest coverage
+aeb71af Initial commit
+Ran 4 tests in 0.014s
+
+OK

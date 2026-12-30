@@ -4,7 +4,7 @@ from typing import Any
 import httpx
 
 from .base import (
-    EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage,
+    CommandResult, EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage,
 )
 
 _STATUS = {
@@ -165,3 +165,12 @@ class OpenHandsEngine:
         except EngineBusy:
             await self.interrupt(run_id)
             await self._req("POST", f"/api/conversations/{run_id}/run")
+
+    async def execute(self, workspace_dir: str, command: str, timeout_seconds: int) -> CommandResult:
+        d = await self._req("POST", "/api/bash/execute_bash_command",
+                            json={"command": command, "cwd": workspace_dir, "timeout": timeout_seconds},
+                            timeout=timeout_seconds + 30)
+        code = d.get("exit_code")
+        output = (d.get("stdout") or "") + (d.get("stderr") or "")
+        # The server reports a timed-out command as exit code -1 with no output.
+        return CommandResult(-1 if code is None else code, output, timed_out=code in (None, -1))

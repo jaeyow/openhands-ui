@@ -1,7 +1,7 @@
 """Scripted stand-in for the agent engine, used by every test through the HTTP seam."""
 import itertools
 
-from factory.engine import EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage
+from factory.engine import CommandResult, EngineBusy, EngineError, EngineEvent, Profile, RunInfo, RunStatus, Usage
 
 
 class FakeEngine:
@@ -10,6 +10,8 @@ class FakeEngine:
         self.runs: dict[str, dict] = {}
         self._ids = itertools.count(1)
         self.calls: list[tuple] = []
+        self.commands: list[tuple[str, str]] = []  # (cwd, command) of everything executed
+        self.command_script: list[tuple[str, CommandResult]] = []  # (substring, result), first match wins
         self.stale_after_message = False  # status keeps saying finished right after a message
 
     # --- test scripting -------------------------------------------------------------------
@@ -40,7 +42,7 @@ class FakeEngine:
             return run_id  # starting the same run id twice is a no-op, like the real server
         self.calls.append(("start", profile, workspace_dir, prompt))
         self.runs[run_id] = dict(
-            status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0, workspace=workspace_dir,
+            status=RunStatus.RUNNING, response=None, usage=Usage(), busy_polls=0, workspace=workspace_dir, prompt=prompt, profile=profile,
             events=[EngineEvent("e1", "MessageEvent", "t0", "user", f"user: {prompt}")],
         )
         return run_id
@@ -83,3 +85,13 @@ class FakeEngine:
             raise EngineBusy("Conversation already running. Wait for completion or pause first.")
         self.calls.append(("resume", run_id))
         r["status"] = RunStatus.RUNNING
+
+    async def execute(self, workspace_dir: str, command: str, timeout_seconds: int) -> CommandResult:
+        self.commands.append((workspace_dir, command))
+        for needle, result in self.command_script:
+            if needle in command:
+                return result
+        return CommandResult(0, "ok")
+
+    def script_command(self, needle: str, exit_code: int, output: str = "", timed_out: bool = False):
+        self.command_script.append((needle, CommandResult(exit_code, output, timed_out)))

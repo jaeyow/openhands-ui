@@ -1,4 +1,5 @@
 from .base import (
+    CommandResult,
     Engine,
     EngineBusy,
     EngineError,
@@ -16,6 +17,7 @@ def create_engine(agent_server_url: str, claude_code_token: str = "") -> Engine:
 
 
 __all__ = [
+    "CommandResult",
     "create_engine",
     "Engine", "EngineBusy", "EngineError", "EngineEvent", "OpenHandsEngine",
     "Profile", "RunInfo", "RunStatus", "Usage",

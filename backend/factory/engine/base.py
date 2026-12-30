@@ -58,6 +58,13 @@ class EngineEvent:
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
 
 
+@dataclass(frozen=True)
+class CommandResult:
+    exit_code: int          # -1 when the command timed out
+    output: str             # stdout then stderr
+    timed_out: bool = False
+
+
 class EngineError(Exception):
     """The engine failed or could not be reached."""
 
@@ -91,6 +98,9 @@ class Engine(Protocol):
 
     async def interrupt(self, run_id: str) -> None:
         """Stop the run immediately between steps."""
+
+    async def execute(self, workspace_dir: str, command: str, timeout_seconds: int) -> CommandResult:
+        """Run a shell command inside the sandbox, in `workspace_dir`. Never runs on the factory host."""
 
     async def resume(self, run_id: str) -> None:
         """Continue a paused or interrupted run. Raises EngineBusy only if it still will not resume."""

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     developer_profile: str = "omp"  # interim fixed choice; routing arrives in ticket 09
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
+    gate_command_timeout_seconds: int = 600
+    reviewer_profile: str = "claude-code"
 
     # Storage and caps
     database_path: str = "/data/factory.db"

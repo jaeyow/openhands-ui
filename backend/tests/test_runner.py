@@ -56,8 +56,24 @@ def wait_for(fn, what="condition", timeout=8.0):
     raise AssertionError(f"timed out waiting for {what}")
 
 
+def runs_of(engine, role):
+    marker = {"developer": "You are the Developer", "reviewer": "You are the Reviewer"}[role]
+    return {k: v for k, v in engine.runs.items() if v["prompt"].startswith(marker)}
+
+
 def dev_runs(engine):
-    return {k: v for k, v in engine.runs.items() if k != "run-1"}
+    return runs_of(engine, "developer")
+
+
+def next_run(engine, role, already=()):
+    return wait_for(lambda: next((k for k in runs_of(engine, role) if k not in already), None), f"a {role} run")
+
+
+def review(engine, verdict="approve", comments="looks right", already=()):
+    run = next_run(engine, "reviewer", already)
+    text = (f'<factory-action name="review_verdict" verdict="{verdict}">{comments}</factory-action>')
+    engine.finish(run, f"Reviewed.\n{text}")
+    return run
 
 
 def stages(live, fid):
@@ -93,7 +109,7 @@ def next_dev_run(engine, already):
 
 def test_tickets_run_one_at_a_time_in_order_each_building_on_the_last(live, engine):
     fid = approved_feature(live, engine)
-    seen, workspaces = [], []
+    seen, workspaces, reviewed = [], [], []
     for seq in (1, 2, 3):
         run = next_dev_run(engine, seen)
         seen.append(run)
@@ -106,6 +122,9 @@ def test_tickets_run_one_at_a_time_in_order_each_building_on_the_last(live, engi
         for earlier in range(1, seq):  # the clone already holds the earlier tickets' work
             assert os.path.exists(os.path.join(ws, f"file{earlier}.txt"))
         play_developer(engine, run, f"file{seq}.txt", f"ticket {seq}")
+        wait_for(lambda: stages(live, fid)[seq - 1] == "reviewing", f"ticket {seq} reviewing")
+        review(engine, already=reviewed)
+        reviewed.append(next(iter(k for k in runs_of(engine, "reviewer") if k not in reviewed)))
         wait_for(lambda: stages(live, fid)[seq - 1] == "completed", f"ticket {seq} completed")
     assert stages(live, fid) == ["completed"] * 3
     assert len(set(workspaces)) == 3  # a fresh clone per ticket
@@ -129,6 +148,7 @@ def test_the_build_needs_no_client_once_the_tickets_are_approved(live, engine):
         run = next_dev_run(engine, seen)
         seen.append(run)
         play_developer(engine, run, f"f{seq}.txt", f"t{seq}")
+        review(engine, already=list(runs_of(engine, "reviewer")))
         wait_for(lambda: store.list_tickets(fid)[seq - 1]["stage"] == "completed", f"ticket {seq}")
     assert store.get_feature(fid)["step"] in ("building", "built")
 
@@ -136,10 +156,10 @@ def test_the_build_needs_no_client_once_the_tickets_are_approved(live, engine):
 def test_the_ticket_prompt_carries_the_work_the_commands_and_the_no_push_rule(live, engine):
     approved_feature(live, engine)
     run = next_dev_run(engine, [])
-    prompt = next(c[3] for c in engine.calls if c[0] == "start" and c[2].endswith("ticket-1"))
+    prompt = next(c[3] for c in engine.calls if c[0] == "start" and c[2].endswith("ticket-1") and "Developer" in c[3])
     assert "Walking skeleton" in prompt and "The page loads" in prompt and "npm test" in prompt
     assert "Do NOT push" in prompt and "## Problem Statement" in prompt
-    assert engine.calls[-1][1].value == "omp"
+    assert next(c for c in engine.calls if c[0] == "start" and "Developer" in c[3])[1].value == "omp"
 
 
 def test_the_ticket_clone_holds_no_credentials(live_settings, product_url, tmp_path):
@@ -190,6 +210,7 @@ def test_retry_starts_the_ticket_again_from_a_fresh_clone(live, engine):
     run2 = next_dev_run(engine, [run])
     assert not os.path.exists(os.path.join(engine.runs[run2]["workspace"], "junk.txt"))
     play_developer(engine, run2, "good.txt", "second try")
+    review(engine)
     wait_for(lambda: stages(live, fid)[0] == "completed", "ticket 1 completed")
     assert live.post(f"/api/features/{fid}/tickets/1/retry").status_code == 409  # nothing stopped now
 
