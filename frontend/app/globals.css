@@ -154,3 +154,9 @@ table { border-collapse: collapse; width: 100%; background: var(--panel); border
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { background: #eef1f6; white-space: nowrap; }
 .tag.st-A { background: #d8f0dc; } .tag.st-M { background: #fff0c2; } .tag.st-D { background: #fde8e8; }
+
+.banner.done { background: #d8f0dc; color: #1f5f2c; }
+.inline { min-height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
+.banner.wait { background: #e6eaf0; color: #2b3440; font-weight: 500; }
+
+.banner.wait { background: #e6eaf0; color: #2b3440; font-weight: 500; }

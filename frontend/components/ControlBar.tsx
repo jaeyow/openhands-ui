@@ -40,7 +40,7 @@ export default function ControlBar({ feature, tickets }: { feature: Feature; tic
       )}
       {running && feature.status !== "waiting_on_me" && (
         <button className="danger" disabled={busy} onClick={() => run(() => api.cancelTicket(feature.id, running.seq))}>
-          Cancel ticket {running.seq}
+          {running.system ? "Cancel the whole-feature check" : `Cancel ticket ${running.seq}`}
         </button>
       )}
       {!confirmAbandon ? (

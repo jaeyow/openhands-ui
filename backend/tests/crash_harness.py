@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from factory.app import create_app
 from factory.engine import Profile
+from factory import git as factory_git
 from tests.fake_engine import FakeEngine
+from tests.fake_github import FakeGitHub
 from tests.test_tickets import SPEC, block
 from tests.test_routing import TWO
 
@@ -19,12 +21,27 @@ class Crash(BaseException):
     """The process dies. A BaseException so no 'except Exception' in the factory can swallow it."""
 
 
-class CrashingEngine:
-    """Wraps the fake engine; at the chosen call it raises Crash just before or just after the real call."""
+class Plan:
+    """Where to crash, shared by every wrapped dependency so call numbers are counted per method name."""
 
-    def __init__(self, inner: FakeEngine, plan: list[tuple[str, str, int]]):
-        self.inner, self.plan, self.counts = inner, list(plan), {}
+    def __init__(self, points):
+        self.points, self.counts = list(points), {}
         self.crashed = threading.Event()
+
+    def hit(self, name: str, when: str, n: int) -> bool:
+        point = next((p for p in self.points if p[0] == name and p[1] == when and p[2] == n), None)
+        if point:
+            self.points.remove(point)
+            self.crashed.set()
+            return True
+        return False
+
+
+class CrashingProxy:
+    """Wraps a fake; at the chosen call it raises Crash just before or just after the real call."""
+
+    def __init__(self, inner, plan: Plan):
+        self.inner, self.plan = inner, plan
 
     def __getattr__(self, name):
         attr = getattr(self.inner, name)
@@ -32,16 +49,11 @@ class CrashingEngine:
             return attr
 
         async def call(*args, **kwargs):
-            n = self.counts[name] = self.counts.get(name, 0) + 1
-            hit = next((p for p in self.plan if p[0] == name and p[2] == n), None)
-            if hit and hit[1] == "before":
-                self.plan.remove(hit)
-                self.crashed.set()
+            n = self.plan.counts[name] = self.plan.counts.get(name, 0) + 1
+            if self.plan.hit(name, "before", n):
                 raise Crash(f"before {name} #{n}")
             result = await attr(*args, **kwargs)
-            if hit and hit[1] == "after":
-                self.plan.remove(hit)
-                self.crashed.set()
+            if self.plan.hit(name, "after", n):
                 raise Crash(f"after {name} #{n}")
             return result
 
@@ -134,21 +146,42 @@ class Harness:
     def __init__(self, settings, plan, tickets=TWO):
         self.settings = settings
         self.fake = FakeEngine()
-        self.engine = CrashingEngine(self.fake, plan)
+        self.plan = Plan(plan)
+        self.engine = CrashingProxy(self.fake, self.plan)
+        self.fake_github = FakeGitHub()
+        self.github = CrashingProxy(self.fake_github, self.plan)
         self.agents = Agents(self.fake, tickets)
         self.cm = self.client = None
         self.restarts = 0
 
     def start(self):
-        self.cm = TestClient(create_app(self.settings, self.engine))
+        self._patch_push()
+        self.cm = TestClient(create_app(self.settings, self.engine, self.github))
         self.client = self.cm.__enter__()
         if not self.agents.is_alive():
             self.agents.start()
         return self
 
+    def _patch_push(self):
+        """`git push` is a real subprocess; give it the same crash points (named "push")."""
+        if hasattr(self, "_real_push"):
+            return
+        real, plan = factory_git.push_branch, self.plan
+        self._real_push = real
+
+        async def push(*a, **kw):
+            n = plan.counts["push"] = plan.counts.get("push", 0) + 1
+            if plan.hit("push", "before", n):
+                raise Crash(f"before push #{n}")
+            await real(*a, **kw)
+            if plan.hit("push", "after", n):
+                raise Crash(f"after push #{n}")
+
+        factory_git.push_branch = push
+
     def restart_if_crashed(self):
-        if self.engine.crashed.is_set():
-            self.engine.crashed.clear()
+        if self.plan.crashed.is_set():
+            self.plan.crashed.clear()
             try:
                 self.cm.__exit__(None, None, None)
             except BaseException:
@@ -161,7 +194,7 @@ class Harness:
         try:
             return getattr(self.client, method)(path, **kw)
         except BaseException:
-            if not self.engine.crashed.is_set():
+            if not self.plan.crashed.is_set():
                 raise  # a real failure, not our injected crash
             self.restart_if_crashed()  # the process "died" inside the request
             return None
@@ -170,6 +203,8 @@ class Harness:
         return wait_for(fn, what, timeout, on_tick=self.restart_if_crashed)
 
     def close(self):
+        if hasattr(self, "_real_push"):
+            factory_git.push_branch = self._real_push
         self.agents.stop.set()
         try:
             self.cm.__exit__(None, None, None)

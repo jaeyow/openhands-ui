@@ -24,7 +24,7 @@ export default function TicketPage() {
   useEffect(() => {
     let stop = false;
     const load = () => {
-      api.tickets(Number(id)).then((ts) => { if (!stop) setTicket(ts.find((t) => t.seq === Number(seq)) ?? null); }).catch(() => {});
+      api.tickets(Number(id), true).then((ts) => { if (!stop) setTicket(ts.find((t) => t.seq === Number(seq)) ?? null); }).catch(() => {});
       api.proof(Number(id), Number(seq)).then((p) => { if (!stop) setProof(p); }).catch(() => {});
     };
     load();

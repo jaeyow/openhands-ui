@@ -79,3 +79,8 @@ async def integrate(feature_repo: str, ticket_repo: str, ticket_branch: str, fea
     await run_git("checkout", feature_branch, cwd=feature_repo)
     await run_git("merge", "--ff-only", ticket_branch, cwd=feature_repo)
     return await run_git("rev-parse", "--short", "HEAD", cwd=feature_repo)
+
+
+async def push_branch(repo: str, url: str, token: str, branch: str) -> None:
+    """Push the feature branch with the factory's own token. Never forced; pushing what is already there is a no-op."""
+    await run_git("push", authenticated(url, token), f"{branch}:{branch}", cwd=repo)

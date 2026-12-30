@@ -2,11 +2,13 @@
 import asyncio
 import os
 import uuid
+from datetime import datetime, timezone
 from importlib import resources
 
 from .actions import Action, parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, EngineNotFound, Profile, RunStatus, agent_replied
+from .limits import limit_reset
 from .store import Store
 from .tickets_plan import PlanError, parse_ticket_set
 
@@ -24,6 +26,7 @@ class Orchestrator:
         self._store, self._engine, self._settings = store, engine, settings
         self._profile = Profile(settings.orchestrator_profile)
         self._preamble = resources.files("factory.prompts").joinpath("orchestrator.md").read_text()
+        self.clock = lambda: datetime.now(timezone.utc)  # replaceable in tests
 
     def _workspace(self, feature_id: int) -> str:
         path = os.path.join(self._settings.workspaces_dir, f"feature-{feature_id}", "orchestrator")
@@ -85,6 +88,9 @@ class Orchestrator:
                     self._store.update_agent_run(run["id"], usage=info.usage)
                     continue
                 if info.status in (RunStatus.ERROR, RunStatus.STUCK):
+                    waiting = await self._usage_limit_wait(turn, run, engine_id)
+                    if waiting:
+                        continue
                     self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
                     self._store.add_event("chat.error", "factory",
                                           {"text": f"The Orchestrator run ended with status {info.status.value}."},
@@ -181,6 +187,21 @@ class Orchestrator:
             "Approved the Spec. Planning the tickets…",
         )
 
+    async def pr_sent_back(self, feature_id: int, reason: str) -> None:
+        await self.relay(
+            feature_id,
+            f"The Owner reviewed the finished feature and sent the pull request back with this reason: {reason}\n"
+            "Propose ONLY the additional tickets that address it, in the required format, numbered from 1. "
+            "They are added to the same feature and branch; the existing tickets stay as they are.",
+            f"Sent the pull request back: {reason}")
+
+    async def feature_check_failed(self, feature_id: int, notes: str) -> None:
+        await self.relay(
+            feature_id,
+            f"After all tickets were built, the whole-feature check against the Spec failed:\n{notes}\n"
+            "Propose ONLY the additional tickets that fix this, in the required format, numbered from 1.",
+            "The whole-feature check failed. Planning fix tickets…")
+
     async def tickets_sent_back(self, feature_id: int, reason: str) -> None:
         await self.relay(
             feature_id,
@@ -197,6 +218,25 @@ class Orchestrator:
             "Revise it (ask a question first if you need to) and propose it again.",
             shown_text=f"Sent the Spec back: {reason}",
         )
+
+    async def _usage_limit_wait(self, turn: dict, run: dict, engine_id: str) -> bool:
+        """A usage limit is waited out: note when it resets, then ask the same run again. True = handled."""
+        feature = self._store.get_feature(turn["feature_id"])
+        now = self.clock()
+        if feature["wait_until"] and now >= datetime.fromisoformat(feature["wait_until"]):
+            self._store.set_wait(feature["id"], None, None)  # the limit has reset: ask again, same run
+            await self._engine.send_message(engine_id, turn["prompt"], run=True)
+            return True
+        if feature["wait_until"]:
+            return True  # still waiting
+        until = limit_reset(await self._engine.final_response(engine_id) or "", now)
+        if until is None:
+            return False
+        note = f"{run['profile']} usage limit reached; carrying on automatically at {until.strftime('%H:%M')} UTC"
+        self._store.set_wait(feature["id"], until.isoformat(), note)
+        self._store.add_event("run.rate_limited", "factory", {"role": "orchestrator", "until": until.isoformat()},
+                              feature_id=feature["id"])
+        return True
 
     async def run_forever(self, interval: float) -> None:
         while True:

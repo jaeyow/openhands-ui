@@ -1,11 +1,11 @@
 export type Attention = { kind: string; ticket: number | null; message: string; options: string[]; cap?: string };
-export type Feature = { id: number; title: string; status: string; step: string; created_at: string; pause_state: string | null; attention: Attention | null };
+export type Feature = { id: number; title: string; status: string; step: string; created_at: string; pause_state: string | null; attention: Attention | null; wait_until: string | null; wait_reason: string | null };
 export type ChatMessage = { id: number; ts: string; from: string; kind: string; text: string };
 export type Spec = { id: number; feature_id: number; version: number; title: string; markdown: string; status: string };
 export type NeedsYou = { feature_id: number; title: string; kind: string; step: string; summary: string; attention: string | null };
 export type PlannedTicket = { seq: number; title: string; blocked_by: number[]; kind: string; risk: string; what_to_build: string; acceptance: string[] };
 export type TicketSet = { id: number; version: number; status: string; tickets: PlannedTicket[] };
-export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null; route_override: string | null; route_override_reason: string | null; size: string; clarity: string };
+export type Ticket = { id: number; seq: number; title: string; body: string; stage: string; blocked_by: number[]; kind: string; risk: string; acceptance: string[]; route_profile: string | null; route_reason: string | null; route_override: string | null; route_override_reason: string | null; size: string; clarity: string; system: string | null };
 export type ProofItem = { id: number; kind: "screenshot" | "report" | "log" | "test_output"; name: string; url: string };
 export type Proof = {
   ticket: { seq: number; title: string; stage: string };
@@ -18,6 +18,16 @@ export type Changes = { available: boolean; commits: { sha: string; subject: str
 export type StatRun = { id: number; role: string; agent: string; model: string; status: string; active_seconds: number; prompt_tokens: number; completion_tokens: number; cache_read_tokens: number; cache_write_tokens: number; tokens: number; cost_usd: number; why: string };
 export type Stats = { runs: StatRun[]; total: { tokens: number; cost_usd: number; active_seconds: number }; failed_rounds: number; stage: string };
 export type LogSection = { title: string; text: string };
+export type PrSummary = {
+  pr: { number: number; url: string; status: "draft" | "ready"; head: string; base: string } | null;
+  step: string; status: string;
+  spec: { title: string; markdown: string } | null;
+  tickets: { seq: number; title: string; stage: string; agent: string | null; proof: boolean }[];
+  diff_stat: string; commits: string[];
+  check: { seq: number } | null;
+  verification: { verdict: string; notes: string } | null;
+  preview: { status: string; port: number; url: string } | null;
+};
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -38,6 +48,12 @@ const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
 export const api = {
+  pr: (id: number) => fetch(`/api/features/${id}/pr`, { cache: "no-store" }).then((r) => json<PrSummary>(r)),
+  approvePr: (id: number) => act(`/api/features/${id}/pr/approve`),
+  sendBackPr: (id: number, reason: string) => act(`/api/features/${id}/pr/send-back`, { reason }),
+  restartPreview: (id: number) => post(`/api/features/${id}/pr/preview`).then((r) => json<PrSummary>(r)),
+  retryPublish: (id: number) => act(`/api/features/${id}/pr/retry-publish`),
+  replan: (id: number) => act(`/api/features/${id}/replan`),
   activity: (id: number, seq: number) => tab<Activity[]>(id, seq, "activity"),
   changes: (id: number, seq: number) => tab<Changes>(id, seq, "changes"),
   stats: (id: number, seq: number) => tab<Stats>(id, seq, "stats"),
@@ -56,7 +72,7 @@ export const api = {
   ticketSet: (id: number) => fetch(`/api/features/${id}/ticket-set`, { cache: "no-store" }).then((r) => json<TicketSet>(r)),
   approveTicketSet: (id: number) => post(`/api/features/${id}/ticket-set/approve`).then((r) => json<Feature>(r)),
   sendBackTicketSet: (id: number, reason: string) => post(`/api/features/${id}/ticket-set/send-back`, { reason }).then((r) => json<Feature>(r)),
-  tickets: (id: number) => fetch(`/api/features/${id}/tickets`, { cache: "no-store" }).then((r) => json<Ticket[]>(r)),
+  tickets: (id: number, system = false) => fetch(`/api/features/${id}/tickets${system ? "?system=true" : ""}`, { cache: "no-store" }).then((r) => json<Ticket[]>(r)),
   needsYou: () => fetch("/api/needs-you", { cache: "no-store" }).then((r) => json<NeedsYou[]>(r)),
   spec: (id: number) => fetch(`/api/features/${id}/spec`, { cache: "no-store" }).then((r) => json<Spec>(r)),
   approveSpec: (id: number) => post(`/api/features/${id}/spec/approve`).then((r) => json<Feature>(r)),

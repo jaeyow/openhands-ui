@@ -33,7 +33,7 @@ export default function Board() {
     if (featureId === null) return;
     let stop = false;
     const load = () =>
-      api.tickets(featureId).then((t) => { if (!stop) setLoaded({ id: featureId, tickets: t }); }).catch(() => { /* retry */ });
+      api.tickets(featureId, true).then((t) => { if (!stop) setLoaded({ id: featureId, tickets: t }); }).catch(() => { /* retry */ });
     load();
     const t = setInterval(load, 3000);
     return () => { stop = true; clearInterval(t); };
@@ -50,12 +50,30 @@ export default function Board() {
           <h2>No feature selected</h2>
         )}
       </div>
+      {selected?.wait_until && new Date(selected.wait_until) > new Date() && (
+        <p className="banner wait" role="status">
+          Waiting out a usage limit: {selected.wait_reason}. Nothing needs you.
+        </p>
+      )}
+      {selected?.wait_until && new Date(selected.wait_until) > new Date() && (
+        <p className="banner wait" role="status">
+          Waiting out a usage limit: {selected.wait_reason}. Nothing needs you.
+        </p>
+      )}
       {selected && <AttentionPanel feature={selected} />}
       {selected && <ControlBar feature={selected} tickets={tickets} />}
       {selected?.step === "spec_review" && (
         <Link className="banner" href={`/features/${selected.id}/spec`}>
           The Spec is waiting for your decision. Review it →
         </Link>
+      )}
+      {selected?.step === "pr_review" && (
+        <Link className="banner" href={`/features/${selected.id}/pr`}>
+          The pull request is ready for your review. Review it →
+        </Link>
+      )}
+      {selected?.step === "pr_approved" && (
+        <Link className="banner done" href={`/features/${selected.id}/pr`}>Approved. See the pull request →</Link>
       )}
       {selected?.step === "tickets_review" && (
         <Link className="banner" href={`/features/${selected.id}/tickets`}>
@@ -69,7 +87,7 @@ export default function Board() {
             {tickets.filter((t) => t.stage === key).map((t) => (
               <article key={t.id} className="card">
                 <Link className="card-link" href={`/features/${selected?.id}/tickets/${t.seq}`}>
-                  <strong>#{t.seq} {t.title}</strong>
+                  <strong>{t.system ? t.title : `#${t.seq} ${t.title}`}</strong>
                 </Link>
                 <span className="tags">
                   <span className="tag">{t.kind}</span>

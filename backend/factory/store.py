@@ -155,12 +155,13 @@ class Store:
         self.db.execute("UPDATE ticket_sets SET status=? WHERE id=?", (status, set_id))
 
     def create_tickets(self, feature_id: int, set_id: int, planned: list) -> None:
+        offset = self.max_ticket_seq(feature_id)  # more tickets for the same feature continue the numbering
         for t in planned:
             self.db.execute(
                 "INSERT INTO tickets (feature_id, seq, title, body, set_id, blocked_by, kind, risk, size, clarity, acceptance)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                (feature_id, t.seq, self._redactor.redact(t.title), self._redactor.redact(t.what_to_build),
-                 set_id, json.dumps(t.blocked_by), t.kind, t.risk, t.size, t.clarity,
+                (feature_id, t.seq + offset, self._redactor.redact(t.title), self._redactor.redact(t.what_to_build),
+                 set_id, json.dumps([b + offset for b in t.blocked_by]), t.kind, t.risk, t.size, t.clarity,
                  self._redactor.redact(json.dumps(t.acceptance))))
 
     @staticmethod
@@ -170,9 +171,27 @@ class Store:
         d["acceptance"] = json.loads(d["acceptance"])
         return d
 
-    def list_tickets(self, feature_id: int) -> list[dict]:
-        return [self._ticket(r) for r in self.db.query(
-            "SELECT * FROM tickets WHERE feature_id=? ORDER BY seq", (feature_id,))]
+    def list_tickets(self, feature_id: int, include_system: bool = False) -> list[dict]:
+        """The feature's tickets in order. System tickets (the whole-feature check) only when asked for."""
+        sql = "SELECT * FROM tickets WHERE feature_id=?" + ("" if include_system else " AND system IS NULL")
+        return [self._ticket(r) for r in self.db.query(sql + " ORDER BY id", (feature_id,))]  # creation order
+
+    def max_ticket_seq(self, feature_id: int) -> int:
+        """The highest number among the feature's real tickets; more tickets continue from here."""
+        return self.db.one("SELECT COALESCE(MAX(seq),0) m FROM tickets WHERE feature_id=? AND system IS NULL",
+                           (feature_id,))["m"]
+
+    def create_system_ticket(self, feature_id: int, kind: str, title: str, body: str, acceptance: list[str]) -> dict:
+        # System tickets are numbered -1, -2, ... so they never take a number the Owner's tickets would use.
+        seq = -(self.db.one("SELECT COUNT(*) c FROM tickets WHERE feature_id=? AND system IS NOT NULL",
+                            (feature_id,))["c"] + 1)
+        tid = self.db.execute(
+            "INSERT INTO tickets (feature_id, seq, title, body, stage, system, acceptance, kind)"
+            " VALUES (?,?,?,?,'verifying',?,?,'code')",
+            (feature_id, seq, title, self._redactor.redact(body), kind,
+             self._redactor.redact(json.dumps(acceptance)))).lastrowid
+        self.set_ticket_started(tid)
+        return self.get_ticket(tid)
 
     def get_ticket(self, ticket_id: int) -> dict | None:
         r = self.db.one("SELECT * FROM tickets WHERE id=?", (ticket_id,))
@@ -187,9 +206,13 @@ class Store:
         self.db.execute("UPDATE tickets SET route_profile=?, route_reason=? WHERE id=?",
                         (profile, reason, ticket_id))
 
-    def features_building(self) -> list[dict]:
-        return [dict(r) for r in self.db.query(
-            "SELECT * FROM features WHERE step='building' AND status='active' ORDER BY id")]
+    def features_building(self, now_iso: str | None = None) -> list[dict]:
+        """Active features to work on now. A feature waiting out a usage limit is skipped until its time is up."""
+        rows = self.db.query("SELECT * FROM features WHERE step='building' AND status='active' ORDER BY id")
+        return [dict(r) for r in rows if not (now_iso and r["wait_until"] and r["wait_until"] > now_iso)]
+
+    def set_wait(self, feature_id: int, until_iso: str | None, reason: str | None) -> None:
+        self.db.execute("UPDATE features SET wait_until=?, wait_reason=? WHERE id=?", (until_iso, reason, feature_id))
 
     def ticket_runs(self, ticket_id: int, role: str | None = None) -> list[dict]:
         sql, params = "SELECT * FROM agent_runs WHERE ticket_id=?", [ticket_id]
@@ -340,3 +363,19 @@ class Store:
     def set_pending_feedback(self, run_id: int, text: str | None) -> None:
         self.db.execute("UPDATE agent_runs SET pending_feedback=? WHERE id=?",
                         (self._redactor.redact(text) if text else None, run_id))
+
+    # --- pull request -----------------------------------------------------------------------
+    def get_pr(self, feature_id: int) -> dict | None:
+        r = self.db.one("SELECT * FROM pull_requests WHERE feature_id=?", (feature_id,))
+        return dict(r) if r else None
+
+    def save_pr(self, feature_id: int, number: int, node_id: str, url: str, head: str, base: str) -> None:
+        self.db.execute("INSERT OR IGNORE INTO pull_requests (feature_id, number, node_id, url, head, base)"
+                        " VALUES (?,?,?,?,?,?)", (feature_id, number, node_id, url, head, base))
+
+    def set_pr_status(self, feature_id: int, status: str) -> None:
+        self.db.execute("UPDATE pull_requests SET status=? WHERE feature_id=?", (status, feature_id))
+
+    def features_publishing(self) -> list[dict]:
+        return [self._feature(r) for r in self.db.query(
+            "SELECT * FROM features WHERE step='publishing' AND status='active' ORDER BY id")]

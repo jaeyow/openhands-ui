@@ -15,6 +15,7 @@ from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .runner import Runner
 from . import views
+from .github import GitHubClient, GitHubError, PullRequests
 from .store import Store
 from .tickets_plan import parse_ticket_set
 
@@ -51,7 +52,8 @@ class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
 
 
-def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, engine: Engine | None = None,
+               github: PullRequests | None = None) -> FastAPI:
     """Build the app. Tests pass a fake engine; production builds the real one from config."""
     settings = settings or load_settings()
     engine = engine or create_engine(
@@ -61,7 +63,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     secrets = [settings.claude_code_oauth_token.get_secret_value()]
     store = Store(Database(settings.database_path), Redactor(secrets))
     orchestrator = Orchestrator(store, engine, settings)
-    runner = Runner(store, engine, settings)
+    github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
+    runner = Runner(store, engine, settings, github)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -85,6 +88,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app = FastAPI(title="Software Factory", lifespan=lifespan)
     app.state.store = store
     app.state.runner = runner
+    app.state.orchestrator = orchestrator
 
     @app.get("/api/health")
     async def health():
@@ -238,8 +242,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     # --- ticket set -------------------------------------------------------------------------
     def _set_view(ts: dict) -> dict:
         planned = parse_ticket_set(ts["markdown"])
-        return {"id": ts["id"], "version": ts["version"], "status": ts["status"],
-                "tickets": [asdict(t) for t in planned]}
+        # More tickets for a feature that already has some continue the numbering (an approved set already has).
+        offset = store.max_ticket_seq(ts["feature_id"]) if ts["status"] == "pending" else min(
+            (t["seq"] for t in store.list_tickets(ts["feature_id"]) if t["set_id"] == ts["id"]), default=1) - 1
+        out = []
+        for t in planned:
+            d = asdict(t)
+            d["seq"] += offset
+            d["blocked_by"] = [b + offset for b in d["blocked_by"]]
+            out.append(d)
+        return {"id": ts["id"], "version": ts["version"], "status": ts["status"], "offset": offset, "tickets": out}
 
     @app.get("/api/features/{feature_id}/ticket-set")
     async def get_ticket_set(feature_id: int):
@@ -338,14 +350,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         return {"profile": body.profile.value if body.profile else None, "applies": applies}
 
     @app.get("/api/features/{feature_id}/tickets")
-    async def list_tickets(feature_id: int):
+    async def list_tickets(feature_id: int, system: bool = False):
         _feature(feature_id)
-        return store.list_tickets(feature_id)
+        return store.list_tickets(feature_id, include_system=system)
 
     # --- proof ---------------------------------------------------------------------------------
     def _ticket_by_seq(feature_id: int, seq: int) -> dict:
         _feature(feature_id)
-        ticket = next((t for t in store.list_tickets(feature_id) if t["seq"] == seq), None)
+        ticket = next((t for t in store.list_tickets(feature_id, include_system=True) if t["seq"] == seq), None)
         if ticket is None:
             raise HTTPException(404, "no such ticket")
         return ticket
@@ -394,9 +406,78 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         with open(path, errors="replace") as f:  # text proof is redacted again on the way out
             return PlainTextResponse(store.redact(f.read()))
 
+    # --- the pull request ---------------------------------------------------------------------------
+    @app.get("/api/features/{feature_id}/pr")
+    async def get_pr(feature_id: int):
+        feature = _feature(feature_id)
+        return await views.pr_summary(store, runner, settings, feature)
+
+    @app.post("/api/features/{feature_id}/pr/approve")
+    async def approve_pr(feature_id: int):
+        _feature(feature_id)
+        try:
+            await runner.approve_pr(feature_id)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        except GitHubError as exc:
+            raise HTTPException(502, str(exc))
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/pr/send-back")
+    async def send_back_pr(feature_id: int, body: SendBack):
+        feature = _feature(feature_id)
+        if feature["step"] == "pr_review" and store.pending_turns(feature_id):
+            raise HTTPException(409, "The Orchestrator is still replying; try again in a moment.")
+
+        async def relay(fid, reason):
+            try:
+                await orchestrator.pr_sent_back(fid, reason)
+            except (EngineError, OrchestratorBusy):
+                pass  # recorded as a chat.error event
+
+        try:
+            await runner.send_back_pr(feature_id, body.reason, relay)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/pr/preview")
+    async def restart_pr_preview(feature_id: int):
+        feature = _feature(feature_id)
+        if feature["step"] != "pr_review":
+            raise HTTPException(409, "There is no pull request under review.")
+        try:
+            await runner.ensure_review_preview(feature)
+        except EngineError as exc:
+            raise _translate(exc)
+        return await views.pr_summary(store, runner, settings, feature)
+
+    @app.post("/api/features/{feature_id}/pr/retry-publish")
+    async def retry_publish(feature_id: int):
+        return await _control(feature_id, runner.retry_publish(feature_id))
+
+    @app.post("/api/features/{feature_id}/replan")
+    async def replan(feature_id: int):
+        feature = _feature(feature_id)
+        att = feature["attention"]
+        if store.pending_turns(feature_id):
+            raise HTTPException(409, "The Orchestrator is still replying; try again in a moment.")
+
+        async def relay(fid, message):
+            try:
+                await orchestrator.feature_check_failed(fid, message)
+            except (EngineError, OrchestratorBusy):
+                pass
+
+        try:
+            await runner.replan(feature_id, relay)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+        return store.get_feature(feature_id)
+
     @app.get("/api/needs-you")
     async def needs_you():
-        kinds = {"spec_review": "spec", "tickets_review": "tickets"}
+        kinds = {"spec_review": "spec", "tickets_review": "tickets", "pr_review": "pr"}
         return [{"feature_id": f["id"], "title": f["title"], "kind": kinds.get(f["step"], "attention"),
                  "step": f["step"], "summary": (f["attention"] or {}).get("message", ""),
                  "attention": (f["attention"] or {}).get("kind")} for f in store.features_waiting()]

@@ -142,3 +142,36 @@ async def logs(store: Store, engine: Engine, ticket: dict) -> list[dict]:
             with open(p["path"], errors="replace") as f:
                 sections.append({"title": "Preview output", "text": store.redact(f.read()[:100_000])})
     return sections
+
+
+async def pr_summary(store: Store, runner, settings, feature: dict) -> dict:
+    """Everything the Owner needs on the pull request screen, in one place."""
+    fid = feature["id"]
+    pr = store.get_pr(fid)
+    spec = store.approved_spec(fid)
+    check = runner._check_ticket(fid)
+    preview = store.latest_preview(check["id"]) if check else None
+    verdicts = [e for e in store.list_events(fid, ("ticket.verified",)) if check and e["ticket_id"] == check["id"]]
+    repo = runner._feature_repo(fid)
+    stat = commits = ""
+    if os.path.isdir(repo):
+        try:
+            base = f"origin/{settings.product_branch}"
+            stat = store.redact(await git.run_git("diff", "--stat", f"{base}..HEAD", cwd=repo))
+            commits = store.redact(await git.run_git("log", "--format=%h %s", f"{base}..HEAD", cwd=repo))
+        except git.GitError:
+            pass
+    tickets = []
+    for t in store.list_tickets(fid):
+        tickets.append({"seq": t["seq"], "title": t["title"], "stage": t["stage"], "agent": t["route_profile"],
+                        "proof": store.list_proofs(t["id"]) and True or False})
+    return {
+        "pr": pr and {"number": pr["number"], "url": pr["url"], "status": pr["status"], "head": pr["head"], "base": pr["base"]},
+        "step": feature["step"], "status": feature["status"],
+        "spec": spec and {"title": spec["title"], "markdown": spec["markdown"]},
+        "tickets": tickets, "diff_stat": stat, "commits": commits.splitlines(),
+        "check": check and {"seq": check["seq"]},
+        "verification": verdicts[-1]["data"] if verdicts else None,
+        "preview": preview and {"status": preview["status"], "port": preview["port"],
+                                "url": settings.preview_public_url_template.format(port=preview["port"])},
+    }

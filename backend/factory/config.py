@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     product_repo: str = Field(description="owner/name of the product repository")
     product_branch: str = "main"
     product_clone_url: str = ""  # default: https://github.com/<product_repo>.git
+    product_push_url: str = ""  # default: the clone URL
     github_token: SecretStr = SecretStr("")  # held by the factory only, never given to agents
     build_command: str
     test_command: str

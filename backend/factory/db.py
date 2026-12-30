@@ -181,6 +181,26 @@ MIGRATIONS = [
     ALTER TABLE agent_runs ADD COLUMN pending_feedback TEXT;
     ALTER TABLE chat_turns ADD COLUMN prompt TEXT;
     """,
+    # 12: a final "whole-feature check" system ticket, and the one pull request per feature
+    """
+    ALTER TABLE tickets ADD COLUMN system TEXT;
+    CREATE TABLE pull_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL UNIQUE REFERENCES features(id),
+        number INTEGER NOT NULL,
+        node_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        head TEXT NOT NULL,
+        base TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','ready')),
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
+    # 13: waiting out an agent provider's usage limit, without bothering the Owner
+    """
+    ALTER TABLE features ADD COLUMN wait_until TEXT;
+    ALTER TABLE features ADD COLUMN wait_reason TEXT;
+    """,
 ]
 
 

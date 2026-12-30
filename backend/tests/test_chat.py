@@ -140,7 +140,7 @@ def test_the_database_schema_is_versioned(client):
     db = client.app.state.store.db
     tables = {r["name"] for r in db.query("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"features", "tickets", "agent_runs", "events", "approvals", "chat_turns", "specs", "ticket_sets"} <= tables
-    assert db.one("PRAGMA user_version")[0] == 11
+    assert db.one("PRAGMA user_version")[0] == 13
 
 
 def test_bookkeeping_events_after_a_message_are_not_mistaken_for_the_agents_reply(client, engine):

@@ -43,8 +43,10 @@ class FakeEngine:
         if usage:
             r["usage"] = usage
 
-    def fail(self, run_id: str):
+    def fail(self, run_id: str, response: str | None = None):
         self.runs[run_id]["status"] = RunStatus.ERROR
+        if response is not None:
+            self.runs[run_id]["response"] = response
 
     def wind_down(self, run_id: str, polls: int):
         """After pause, resume raises EngineBusy for this many attempts (soft pause)."""

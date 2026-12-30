@@ -19,14 +19,14 @@ def run_feature(h: Harness) -> int:
     h.wait(lambda: h.client.get(f"/api/features/{fid}").json()["step"] in ("tickets_review", "building"), "tickets proposed")
     if h.client.get(f"/api/features/{fid}").json()["step"] == "tickets_review":
         assert h.client.post(f"/api/features/{fid}/ticket-set/approve").status_code == 200
-    h.wait(lambda: h.client.get(f"/api/features/{fid}").json()["step"] == "built", "built", timeout=40)
+    h.wait(lambda: h.client.get(f"/api/features/{fid}").json()["step"] == "pr_review", "ready for review", timeout=40)
     return fid
 
 
 def check_invariants(h: Harness, fid: int, settings: Settings):
     c = h.client
     f = c.get(f"/api/features/{fid}").json()
-    assert (f["step"], f["status"]) == ("built", "active") and f["attention"] is None
+    assert (f["step"], f["status"]) == ("pr_review", "waiting_on_me") and f["attention"] is None
     tickets = c.get(f"/api/features/{fid}/tickets").json()
     assert [t["stage"] for t in tickets] == ["completed", "completed"]
     runs = c.get(f"/api/features/{fid}/runs").json()
@@ -34,17 +34,18 @@ def check_invariants(h: Harness, fid: int, settings: Settings):
     for r in runs:
         by_role.setdefault(r["role"], []).append(r)
     # nothing started twice, in our records or on the agent server
-    assert {k: len(v) for k, v in by_role.items()} == {"orchestrator": 1, "developer": 2, "reviewer": 2, "verifier": 2}
+    # 1 Orchestrator, 2 Developers, 2 Reviewers, 2 ticket Verifiers + 1 whole-feature Verifier
+    assert {k: len(v) for k, v in by_role.items()} == {"orchestrator": 1, "developer": 2, "reviewer": 2, "verifier": 3}
     server_side = {}
     for r in h.fake.runs.values():
         role = next(m for m in ("Orchestrator", "Developer", "Reviewer", "Verifier") if r["prompt"].startswith(f"You are the {m}"))
         server_side[role] = server_side.get(role, 0) + 1
-    assert server_side == {"Orchestrator": 1, "Developer": 2, "Reviewer": 2, "Verifier": 2}
+    assert server_side == {"Orchestrator": 1, "Developer": 2, "Reviewer": 2, "Verifier": 3}
     # every one-time decision happened exactly once
     kinds = [e["kind"] for e in c.get(f"/api/features/{fid}/events").json()]
     for kind, n in {"feature.created": 1, "spec.approved": 1, "tickets.approved": 1, "ticket.started": 2,
-                    "ticket.completed": 2, "ticket.integrated": 2, "feature.built": 1, "ticket.reviewed": 2,
-                    "ticket.verified": 2}.items():
+                    "ticket.completed": 3, "ticket.integrated": 2, "feature.built": 1, "ticket.reviewed": 2,
+                    "ticket.verified": 3, "pr.opened": 1}.items():
         assert kinds.count(kind) == n, f"{kind}: {kinds.count(kind)} != {n}"
     chat = c.get(f"/api/features/{fid}/chat").json()
     assert [m["from"] for m in chat["messages"]] == ["owner", "orchestrator", "owner", "orchestrator"], chat["messages"]
@@ -54,7 +55,11 @@ def check_invariants(h: Harness, fid: int, settings: Settings):
     assert sh("git", "log", "--format=%s", cwd=repo).splitlines()[:2] == ["work for ticket-2", "work for ticket-1"]
     leftovers = [n for n in os.listdir(os.path.join(settings.workspaces_dir, f"feature-{fid}")) if n.endswith(".partial")]
     assert leftovers == []
-    assert not any(b["running"] for b in h.fake.background.values())  # no preview left running
+    # exactly one pull request exists, a draft, and its branch is on the remote
+    assert len(h.fake_github.prs) == 1 and next(iter(h.fake_github.prs.values()))["draft"] is True
+    assert "factory/feature-1" in sh("git", "branch", "--list", cwd=settings.product_push_url)
+    # the only Preview left running is the one kept for the Owner to try during review
+    assert sum(1 for b in h.fake.background.values() if b["running"]) == 1
 
 
 POINTS = (
@@ -63,6 +68,11 @@ POINTS = (
     + [("start_background", w, n) for n in (1, 2) for w in ("before", "after")]  # each ticket's preview
     + [("stop_background", w, n) for n in (1, 2) for w in ("before", "after")]
     + [("execute", w, n) for n in (1, 2, 3, 5) for w in ("before", "after")]    # gate commands and preview probes
+    + [("start_run", w, 8) for w in ("before", "after")]                      # the whole-feature Verifier
+    + [("push", w, 1) for w in ("before", "after")]                          # git push of the feature branch
+    + [("create_draft", w, 1) for w in ("before", "after")]                  # opening the pull request
+    + [("find_open", w, 1) for w in ("before", "after")]
+    + [("start_background", w, 3) for w in ("before", "after")]              # the Preview kept for review
 )
 
 
@@ -71,7 +81,7 @@ def test_a_crash_at_any_engine_call_is_recovered_without_repeating_or_losing_wor
     h = Harness(live_settings, [(method, when, nth)])
     try:
         fid = run_feature(h)
-        assert h.engine.counts.get(method, 0) >= nth, "the crash point was never reached"
+        assert h.plan.counts.get(method, 0) >= nth, "the crash point was never reached"
         assert h.restarts >= 1, "the crash never fired"
         check_invariants(h, fid, live_settings)
     finally:

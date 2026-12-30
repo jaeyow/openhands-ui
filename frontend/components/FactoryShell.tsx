@@ -65,8 +65,7 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
         {needsYou.length > 0 && (
           <Link
             className="needs-you"
-            href={needsYou[0].kind === "tickets" ? `/features/${needsYou[0].feature_id}/tickets`
-              : needsYou[0].kind === "spec" ? `/features/${needsYou[0].feature_id}/spec` : "/"}
+            href={{ tickets: "tickets", spec: "spec", pr: "pr" }[needsYou[0].kind] ? `/features/${needsYou[0].feature_id}/${({ tickets: "tickets", spec: "spec", pr: "pr" } as Record<string, string>)[needsYou[0].kind]}` : "/"}
             onClick={() => select(needsYou[0].feature_id)}
           >
             <span className="dot" aria-hidden /> Needs you · {needsYou.length}

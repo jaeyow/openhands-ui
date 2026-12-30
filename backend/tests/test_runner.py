@@ -12,6 +12,7 @@ from factory import git
 from factory.app import create_app
 from factory.config import Settings
 from tests.fake_engine import FakeEngine
+from tests.fake_github import FakeGitHub
 from tests.test_tickets import GOOD, SPEC, block
 
 
@@ -19,32 +20,7 @@ def sh(*cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
 
-@pytest.fixture
-def product_url(tmp_path):
-    """A local 'GitHub': a repository with one commit on main."""
-    work = tmp_path / "seed"
-    sh("git", "init", "-q", "-b", "main", str(work))
-    (work / "README.md").write_text("product\n")
-    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "add", ".", cwd=work)
-    sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init", cwd=work)
-    return str(work)
-
-
-@pytest.fixture
-def live_settings(tmp_path, product_url) -> Settings:
-    return Settings(
-        product_repo="jaeyow/factory-sandbox", product_clone_url=product_url,
-        build_command="npm run build", test_command="npm test", run_command="npm run dev",
-        agent_server_url="http://agent:8000", database_path=str(tmp_path / "f.db"),
-        workspaces_dir=str(tmp_path / "ws"), engine_poll_seconds=0.02,
-    )
-
-
-@pytest.fixture
-def live(live_settings, engine):
-    """A running factory: lifespan on, so the background worker is active."""
-    with TestClient(create_app(live_settings, engine)) as c:
-        yield c
+from tests.conftest import github, live, live_settings, product_url, push_remote  # noqa: F401  (shared fixtures)
 
 
 def wait_for(fn, what="condition", timeout=8.0):
@@ -145,10 +121,11 @@ def test_tickets_run_one_at_a_time_in_order_each_building_on_the_last(live, engi
         wait_for(lambda: stages(live, fid)[seq - 1] == "completed", f"ticket {seq} completed")
     assert stages(live, fid) == ["completed"] * 3
     assert len(set(workspaces)) == 3  # a fresh clone per ticket
-    f = wait_for(lambda: (x := live.get(f"/api/features/{fid}").json())["step"] == "built" and x, "feature built")
-    assert f["status"] == "active"
+    verify(engine, already=list(runs_of(engine, "verifier")))  # the whole-feature check
+    f = wait_for(lambda: (x := live.get(f"/api/features/{fid}").json())["step"] == "pr_review" and x, "pr review")
+    assert f["status"] == "waiting_on_me"
     kinds = [e["kind"] for e in live.get(f"/api/features/{fid}/events").json()]
-    assert kinds.count("ticket.started") == 3 and kinds.count("ticket.completed") == 3
+    assert kinds.count("ticket.started") == 3 and kinds.count("ticket.completed") == 4  # 3 tickets + the whole-feature check
     runs = [r for r in live.get(f"/api/features/{fid}/runs").json() if r["role"] == "developer"]
     # routing: ticket 1 (code, unsure) and ticket 2 (code, risk: data) -> Claude Code; ticket 3 (writing) -> omp
     assert [r["profile"] for r in runs] == ["claude-code", "claude-code", "omp"]
