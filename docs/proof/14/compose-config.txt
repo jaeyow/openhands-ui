@@ -1,0 +1,3 @@
+compose (production) config OK
+dev override: frontend ports = [{'mode': 'ingress', 'host_ip': '127.0.0.1', 'target': 3000, 'published': '3000', 'protocol': 'tcp'}] | FACTORY_REQUIRE_TAILNET = false
+production: frontend published ports = None | require tailnet = true | services = ['agent-server', 'backend', 'frontend', 'tailscale']

@@ -33,13 +33,36 @@ services:
     restart: unless-stopped
     environment:
       BACKEND_URL: http://backend:8000
+      FACTORY_REQUIRE_TAILNET: ${FACTORY_REQUIRE_TAILNET:-true}
+      FACTORY_TAILNET_ALLOWED_LOGINS: ${FACTORY_TAILNET_ALLOWED_LOGINS:-}
     depends_on:
       backend:
         condition: service_healthy
-    ports:
-      - "${FACTORY_WEB_PORT:-3000}:3000"
+    # No published port: the only way in is through the tailscale service below (ADR 0005).
+    # For local development without Tailscale, see docker-compose.dev.yml.
+
+  tailscale:
+    # Joins the Owner's tailnet as its own device and serves the app over HTTPS (needs MagicDNS and HTTPS
+    # certificates enabled for the tailnet). Also serves each preview port. UNVERIFIED here: the build
+    # sandbox cannot run Docker or Tailscale; ticket 16 must prove it on a real server.
+    image: tailscale/tailscale:latest
+    hostname: ${FACTORY_TAILSCALE_HOSTNAME:-factory}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}   # required in .env (an auth key); the container says so itself if it is missing
+      TS_HOSTNAME: ${FACTORY_TAILSCALE_HOSTNAME:-factory}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "true"          # no /dev/net/tun and no extra privileges needed
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale:/config:ro
+    depends_on:
+      - frontend
 
 volumes:
   factory-data:
   workspaces:
   agent-config:
+  tailscale-state:

@@ -44,3 +44,18 @@ The factory is built so that killing it at any moment, or rebooting the server, 
   `FACTORY_STALL_RESUME_SECONDS`; one that is "running" but silent for `FACTORY_STALL_SILENT_MINUTES` is interrupted and resumed.
 
 Tests: `backend/tests/test_crash_recovery.py` kills the factory at 33 different engine calls, before and after each.
+
+## Reaching it from your iPad (tailnet only)
+
+The compose setup publishes no port on the server. A `tailscale` container joins your tailnet as the device
+`factory` and serves the app over HTTPS at `https://factory.<your-tailnet>.ts.net/` (previews on `:3800`-`:3849`).
+The app also refuses any request that does not carry Tailscale's identity header (`FACTORY_REQUIRE_TAILNET=true`),
+and `FACTORY_TAILNET_ALLOWED_LOGINS` can narrow it to named logins.
+
+1. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates**, and create an auth key.
+2. Put `TS_AUTHKEY`, `FACTORY_TAILNET_NAME` (and optionally the allowed login) in `.env`.
+3. `docker compose up -d --build`. On the iPad, open the address in Safari, then Share > **Add to Home Screen**:
+   it opens full screen as "Factory".
+
+If you change the preview ports, regenerate the Tailscale config: `python3 tailscale/make_serve_config.py <first> <count>`.
+For local development without Tailscale use `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`.

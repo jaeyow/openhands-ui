@@ -160,3 +160,7 @@ th { background: #eef1f6; white-space: nowrap; }
 .banner.wait { background: #e6eaf0; color: #2b3440; font-weight: 500; }
 
 .banner.wait { background: #e6eaf0; color: #2b3440; font-weight: 500; }
+
+/* full-screen web app on the iPad: keep clear of the notch/home bar */
+.topbar { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+.content { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }

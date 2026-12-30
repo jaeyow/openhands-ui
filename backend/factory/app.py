@@ -4,8 +4,8 @@ from dataclasses import asdict
 
 import os
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
@@ -90,8 +90,27 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     app.state.runner = runner
     app.state.orchestrator = orchestrator
 
+    allowed = {x.strip().lower() for x in settings.tailnet_allowed_logins.split(",") if x.strip()}
+
+    def tailnet_login(request: Request) -> str | None:
+        """Who Tailscale says is calling (it sets this header on requests it forwards), or None."""
+        return request.headers.get("tailscale-user-login")
+
+    def permitted(request: Request) -> bool:
+        login = tailnet_login(request)
+        return bool(login) and (not allowed or login.lower() in allowed)
+
+    @app.middleware("http")
+    async def only_the_tailnet(request: Request, call_next):
+        """Everything except the bare health check needs a tailnet identity (and, if set, an allowed login)."""
+        if settings.require_tailnet and request.url.path != "/api/health" and not permitted(request):
+            return JSONResponse({"detail": "This app is only reachable over the owner's tailnet."}, status_code=403)
+        return await call_next(request)
+
     @app.get("/api/health")
-    async def health():
+    async def health(request: Request):
+        if settings.require_tailnet and not permitted(request):
+            return {"status": "ok"}  # the container health check: no details for anyone outside the tailnet
         return {
             "status": "ok",
             "product": {"repo": settings.product_repo, "branch": settings.product_branch},

@@ -62,9 +62,21 @@ class Settings(BaseSettings):
     ticket_cost_cap_usd: float = 5.0
     feature_cost_cap_usd: float = 25.0
 
-    # Backup and network (used by later tickets)
+    # Access: the app lives on the Owner's tailnet (ADR 0005). Tailscale adds the caller's identity to each request.
+    require_tailnet: bool = False          # on in the compose setup; off for local development
+    tailnet_allowed_logins: str = ""       # optional: comma-separated tailnet logins allowed in; empty = any tailnet member
+    tailnet_name: str = ""                 # e.g. tail1234.ts.net
+    tailscale_hostname: str = "factory"
+
+    # Backup (used by a later ticket)
     backup_target: str = ""
-    tailnet_name: str = ""
+
+
+def _derive(settings: "Settings") -> "Settings":
+    """With a tailnet name set and no explicit preview address, previews are served on the tailnet host."""
+    if settings.tailnet_name and settings.preview_public_url_template == "http://localhost:{port}":
+        settings.preview_public_url_template = f"https://{settings.tailscale_hostname}.{settings.tailnet_name}:{{port}}"
+    return settings
 
 
 def _file_values() -> dict:
@@ -86,7 +98,7 @@ def load_settings() -> Settings:
     # Environment overrides the file: pass file values as init kwargs only where env is unset.
     kwargs = {k: v for k, v in file_values.items() if f"FACTORY_{k.upper()}" not in os.environ}
     try:
-        return Settings(**kwargs)
+        return _derive(Settings(**kwargs))
     except ValidationError as exc:
         missing = [
             f"FACTORY_{'.'.join(str(p) for p in e['loc']).upper()}"
