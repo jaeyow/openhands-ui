@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     qwen_endpoint: str = "http://host.docker.internal:8888/v1"
     orchestrator_profile: str = "claude-code"
     escalation_profile: str = "claude-code"
+    qwen_model_label: str = "Qwen4"
+    claude_model_label: str = "Claude Code (account default model)"
     claude_code_oauth_token: SecretStr = SecretStr("")
     engine_poll_seconds: float = 2.0
     gate_command_timeout_seconds: int = 600

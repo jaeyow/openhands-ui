@@ -14,6 +14,7 @@ from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .runner import Runner
+from . import views
 from .store import Store
 from .tickets_plan import parse_ticket_set
 
@@ -359,6 +360,23 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
             "items": [{"id": p["id"], "kind": p["kind"], "name": p["name"], "url": f"/api/proof/{p['id']}/file"}
                       for p in store.list_proofs(ticket["id"])],
         }
+
+    @app.get("/api/features/{feature_id}/tickets/{seq}/activity")
+    async def ticket_activity(feature_id: int, seq: int):
+        return await views.activity(store, engine, _ticket_by_seq(feature_id, seq))
+
+    @app.get("/api/features/{feature_id}/tickets/{seq}/changes")
+    async def ticket_changes(feature_id: int, seq: int):
+        ticket = _ticket_by_seq(feature_id, seq)
+        return await views.changes(store, ticket, runner._ticket_dir(feature_id, seq))
+
+    @app.get("/api/features/{feature_id}/tickets/{seq}/stats")
+    async def ticket_stats(feature_id: int, seq: int):
+        return views.stats(store, _ticket_by_seq(feature_id, seq))
+
+    @app.get("/api/features/{feature_id}/tickets/{seq}/logs")
+    async def ticket_logs(feature_id: int, seq: int):
+        return await views.logs(store, engine, _ticket_by_seq(feature_id, seq))
 
     @app.get("/api/proof/{proof_id}/file")
     async def get_proof_file(proof_id: int):

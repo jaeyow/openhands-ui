@@ -44,7 +44,9 @@ class Orchestrator:
                     self._profile, self._workspace(feature_id), f"{self._preamble}\n{text}")
                 run_id = self._store.create_agent_run(
                     feature_id, "orchestrator", self._profile.value, engine_id,
-                    route_reason="orchestrator is always Claude Code unless configured otherwise")
+                    route_reason="orchestrator is always Claude Code unless configured otherwise",
+                    model=(self._settings.claude_model_label if self._profile is Profile.CLAUDE_CODE
+                           else self._settings.qwen_model_label))
             else:
                 engine_id, run_id = run["engine_run_id"], run["id"]
                 await self._engine.send_message(engine_id, text, run=True)

@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, Proof, Ticket } from "@/lib/api";
 import RouteControl from "@/components/RouteControl";
+import { ActivityTab, ChangesTab, LogsTab, StatsTab } from "@/components/TicketTabs";
 import TextProof from "@/components/TextProof";
 
 const STAGE: Record<string, string> = {
@@ -13,7 +14,9 @@ const STAGE: Record<string, string> = {
 
 export default function TicketPage() {
   const { id, seq } = useParams<{ id: string; seq: string }>();
-  const tab = useSearchParams().get("tab") === "proof" ? "proof" : "ticket";
+  const TABS = ["ticket", "activity", "changes", "proof", "stats", "logs"] as const;
+  const asked = useSearchParams().get("tab") ?? "ticket";
+  const tab = (TABS as readonly string[]).includes(asked) ? asked : "ticket";
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [proof, setProof] = useState<Proof | null>(null);
   const base = `/features/${id}/tickets/${seq}`;
@@ -38,8 +41,11 @@ export default function TicketPage() {
       <h2>#{seq} {ticket?.title ?? ""}</h2>
       {ticket && <p className="meta"><span className="chip active">{STAGE[ticket.stage] ?? ticket.stage}</span></p>}
       <nav className="tabs" aria-label="Ticket sections">
-        <Link href={base} className={tab === "ticket" ? "active" : ""}>Ticket</Link>
-        <Link href={`${base}?tab=proof`} className={tab === "proof" ? "active" : ""}>Proof</Link>
+        {TABS.map((t) => (
+          <Link key={t} href={t === "ticket" ? base : `${base}?tab=${t}`} className={tab === t ? "active" : ""}>
+            {t[0].toUpperCase() + t.slice(1)}
+          </Link>
+        ))}
       </nav>
 
       {tab === "ticket" && ticket && (
@@ -56,6 +62,11 @@ export default function TicketPage() {
           <RouteControl key={`${ticket.route_override}-${ticket.route_profile}`} featureId={Number(id)} ticket={ticket} />
         </section>
       )}
+
+      {tab === "activity" && <ActivityTab id={Number(id)} seq={Number(seq)} />}
+      {tab === "changes" && <ChangesTab id={Number(id)} seq={Number(seq)} />}
+      {tab === "stats" && <StatsTab id={Number(id)} seq={Number(seq)} />}
+      {tab === "logs" && <LogsTab id={Number(id)} seq={Number(seq)} />}
 
       {tab === "proof" && (
         <section>

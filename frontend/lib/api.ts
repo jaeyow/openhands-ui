@@ -13,6 +13,11 @@ export type Proof = {
   verdict: { verdict: string; notes: string } | null;
   items: ProofItem[];
 };
+export type Activity = { ts: string; source: "factory" | "agent"; actor: string; title: string; detail: string };
+export type Changes = { available: boolean; commits: { sha: string; subject: string }[]; files: { status: string; path: string }[]; stat: string; diff: string; truncated: boolean };
+export type StatRun = { id: number; role: string; agent: string; model: string; status: string; active_seconds: number; prompt_tokens: number; completion_tokens: number; cache_read_tokens: number; cache_write_tokens: number; tokens: number; cost_usd: number; why: string };
+export type Stats = { runs: StatRun[]; total: { tokens: number; cost_usd: number; active_seconds: number }; failed_rounds: number; stage: string };
+export type LogSection = { title: string; text: string };
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -29,7 +34,14 @@ const post = (url: string, body?: unknown) =>
 
 const act = (url: string, body?: unknown) => post(url, body).then((r) => json<Feature>(r));
 
+const tab = <T,>(id: number, seq: number, name: string) =>
+  fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
+
 export const api = {
+  activity: (id: number, seq: number) => tab<Activity[]>(id, seq, "activity"),
+  changes: (id: number, seq: number) => tab<Changes>(id, seq, "changes"),
+  stats: (id: number, seq: number) => tab<Stats>(id, seq, "stats"),
+  logs: (id: number, seq: number) => tab<LogSection[]>(id, seq, "logs"),
   pause: (id: number) => act(`/api/features/${id}/pause`),
   resume: (id: number) => act(`/api/features/${id}/resume`),
   cancelTicket: (id: number, seq: number) => act(`/api/features/${id}/tickets/${seq}/cancel`),

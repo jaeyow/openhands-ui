@@ -50,7 +50,24 @@ class Runner:
         return self._settings.product_clone_url or f"https://github.com/{self._settings.product_repo}.git"
 
     # --- one pass ------------------------------------------------------------------------
+    async def snapshot_logs(self) -> None:
+        """Keep our own copy of every ended agent run's event stream, so records outlive the agent server."""
+        import json
+        for run in self._store.unlogged_finished_runs():
+            try:
+                events = await self._engine.events(run["engine_run_id"])
+            except EngineError:
+                continue
+            lines = []
+            for e in events:
+                if e.kind in ("SystemPromptEvent", "ConversationStateUpdateEvent"):
+                    continue
+                lines.append({"ts": e.timestamp, "kind": e.kind, "source": e.source, "summary": e.summary,
+                              "raw": json.dumps(e.raw)[:3000]})
+            self._store.save_run_log(run["id"], json.dumps(lines))
+
     async def tick(self) -> None:
+        await self.snapshot_logs()
         async with self._lock:
             for feature in self._store.features_pausing():
                 try:
@@ -90,6 +107,10 @@ class Runner:
         self._store.add_event(kind, actor, data, feature_id=feature["id"], ticket_id=ticket["id"])
 
     # --- Developer -----------------------------------------------------------------------
+    def model_label(self, profile: Profile | str) -> str:
+        return (self._settings.claude_model_label if str(getattr(profile, "value", profile)) == "claude-code"
+                else self._settings.qwen_model_label)
+
     def _choose_route(self, ticket: dict) -> tuple[Profile, str]:
         """The Owner's override wins; otherwise the routing rules decide. Either way the reason is kept."""
         if ticket.get("route_override"):
@@ -103,7 +124,8 @@ class Runner:
         profile, reason = self._choose_route(ticket)
         run_id = str(uuid.uuid4())  # chosen and stored before the engine is called
         agent_run = self._store.create_agent_run(
-            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason)
+            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
+            model=self.model_label(profile))
         self._store.set_ticket_route(ticket["id"], profile.value, reason)
         self._store.set_ticket_started(ticket["id"])
         self._store.set_ticket_stage(ticket["id"], "in_progress")
@@ -123,6 +145,8 @@ class Runner:
         dest = self._ticket_dir(fid, seq)
         if not os.path.isdir(dest):
             await git.clone_for_ticket(repo, dest, _branch(fid), f"ticket-{seq}")
+            ticket = next(t for t in self._store.list_tickets(fid) if t["seq"] == seq)
+            self._store.set_ticket_base(ticket["id"], await git.run_git("rev-parse", "HEAD", cwd=dest))
         return dest
 
     def _developer_prompt(self, feature: dict, ticket: dict) -> str:
@@ -282,7 +306,8 @@ class Runner:
         self._store.set_run_status(old_run["id"], "escalated")
         run_id = str(uuid.uuid4())
         agent_run = self._store.create_agent_run(
-            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason)
+            fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
+            model=self.model_label(profile))
         self._store.set_ticket_route(ticket["id"], profile.value, reason)
         if ticket["stage"] != "in_progress":
             self._store.set_ticket_stage(ticket["id"], "in_progress")
@@ -342,7 +367,8 @@ class Runner:
         head = await git.run_git("rev-parse", "HEAD", cwd=workspace)
         run_id = str(uuid.uuid4())
         self._store.create_agent_run(fid, "reviewer", profile.value, run_id, ticket_id=ticket["id"],
-                                     route_reason="review always uses the strongest reviewer profile")
+                                     route_reason="review always uses the strongest reviewer profile",
+                                     model=self.model_label(profile))
         self._event("ticket.review_started", "factory", feature, ticket, run_id=run_id, head=head)
         await self._engine.start_run(profile, workspace, self._reviewer_prompt(feature, ticket), run_id=run_id)
 
@@ -454,7 +480,8 @@ class Runner:
         os.makedirs(proof_dir, exist_ok=True)
         run_id = str(uuid.uuid4())
         self._store.create_agent_run(fid, "verifier", profile.value, run_id, ticket_id=ticket["id"],
-                                     route_reason="verification always uses the strongest profile")
+                                     route_reason="verification always uses the strongest profile",
+                                     model=self.model_label(profile))
         self._event("ticket.verify_started", "factory", feature, ticket, run_id=run_id, head=head,
                     url=self._public_url(preview["port"]))
         await self._engine.start_run(profile, workspace, self._verifier_prompt(ticket, preview["port"], proof_dir),

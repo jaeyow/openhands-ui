@@ -310,3 +310,23 @@ class Store:
 
     def mark_tick(self, feature_id: int, now_iso: str) -> None:
         self.db.execute("UPDATE features SET last_tick_at=? WHERE id=?", (now_iso, feature_id))
+
+    # --- run logs and ticket base -----------------------------------------------------------
+    def set_ticket_base(self, ticket_id: int, sha: str) -> None:
+        self.db.execute("UPDATE tickets SET base_sha=? WHERE id=?", (sha, ticket_id))
+
+    def unlogged_finished_runs(self, limit: int = 3) -> list[dict]:
+        return [dict(r) for r in self.db.query(
+            "SELECT * FROM agent_runs WHERE status!='running' AND id NOT IN (SELECT agent_run_id FROM run_logs)"
+            " ORDER BY id LIMIT ?", (limit,))]
+
+    def save_run_log(self, agent_run_id: int, body: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO run_logs (agent_run_id, body) VALUES (?,?)",
+                        (agent_run_id, self._redactor.redact(body)))
+
+    def get_run_log(self, agent_run_id: int) -> str | None:
+        r = self.db.one("SELECT body FROM run_logs WHERE agent_run_id=?", (agent_run_id,))
+        return r["body"] if r else None
+
+    def all_ticket_runs(self, ticket_id: int) -> list[dict]:
+        return self.ticket_runs(ticket_id)

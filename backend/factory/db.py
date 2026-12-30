@@ -164,6 +164,16 @@ MIGRATIONS = [
     ALTER TABLE tickets ADD COLUMN active_seconds REAL NOT NULL DEFAULT 0;
     ALTER TABLE features ADD COLUMN last_tick_at TEXT;
     """,
+    # 10: where a ticket's work starts (for its diff) and our own copy of each agent run's event stream
+    """
+    ALTER TABLE tickets ADD COLUMN base_sha TEXT;
+    CREATE TABLE run_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        agent_run_id INTEGER NOT NULL UNIQUE REFERENCES agent_runs(id),
+        body TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
 ]
 
 
