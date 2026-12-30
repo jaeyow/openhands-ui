@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     build_command: str
     test_command: str
     run_command: str
+    install_command: str = ""  # installs the product's dependencies in a workspace, e.g. "npm install --no-audit --no-fund"
 
     # Agent engine and models
     agent_server_url: str

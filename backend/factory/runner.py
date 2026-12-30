@@ -342,7 +342,8 @@ class Runner:
     async def _run_gate(self, feature: dict, ticket: dict, workspace: str) -> str | None:
         """Run build then test. Returns a description of the failure, or None when both pass."""
         transcript = []
-        for label, command in (("build", self._settings.build_command), ("test", self._settings.test_command)):
+        for label, command in (("install", self._settings.install_command), ("build", self._settings.build_command),
+                               ("test", self._settings.test_command)):
             if not command.strip():
                 continue
             # FACTORY_GATE=1 lets a product tell the factory's official check from a developer's own run.
@@ -589,7 +590,16 @@ class Runner:
                 return port
         raise EngineError("no free preview port")
 
+    async def _install(self, workspace: str) -> None:
+        cmd = self._settings.install_command.strip()
+        if not cmd:
+            return
+        result = await self._engine.execute(workspace, f"export FACTORY_GATE=1; {cmd}", self._settings.gate_command_timeout_seconds)
+        if result.exit_code != 0:
+            raise EngineError(f"installing the product's dependencies failed (`{cmd}`): {_tail(result.output, 800)}")
+
     async def _start_preview(self, feature: dict, ticket: dict, workspace: str) -> None:
+        await self._install(workspace)  # a fresh clone (or the feature repository) may not have its dependencies yet
         port = self._free_port()
         preview_id = self._store.create_preview(ticket["id"], port)  # intent first
         handle = await self._engine.start_background(workspace, f"PORT={port} {self._settings.run_command}")
