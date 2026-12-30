@@ -36,6 +36,8 @@ A FastAPI backend and a Next.js frontend that take one feature at a time from id
 
 ## What you need to do or check
 
+- **One pull request:** everything, including the security fixes, is in the integration PR (#19). The 18 stacked PRs are included in it and can be closed after it merges.
+- **Security:** read `docs/security-review.md` (no secrets in any history; one serious weakness, agent-planted code running inside the factory through git, was found and fixed; residual risks are listed there).
 - **GitHub Actions:** the jobs in `.github/workflows/ci.yml` have been queued for hours with no runner. Check the repository's Actions settings, billing and capacity. Until they run, Docker builds and both architectures are unproven.
 - **Merge order:** the PRs are stacked: `#1` (docs), then `#2` ... `#17`, and the ticket 16 PR last (it already includes ticket 17). Merge them in that order, or review each against its base.
 - **Before the first real deployment:** a Tailscale auth key and HTTPS enabled for the tailnet; a fine-grained GitHub token limited to your product repo; the backup machine's address and an SSH key; the Qwen4 endpoint address; the agent profiles (default, Claude-code, Oh-My-Pi) in the agent-server config volume.
