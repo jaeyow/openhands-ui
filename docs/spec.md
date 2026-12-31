@@ -156,7 +156,7 @@ A web app, the **software factory**, that runs on an always-on Linux server in D
 
 ## Out of Scope
 
-- Multiple Products, parallel Tickets and worktrees, an all-Features overview with progress bars, date presets and calendar filters, search, archive, linked follow-ups for merged Features, phone notifications.
+- Multiple Products, parallel Tickets and worktrees, an all-Features overview with progress bars, date presets and calendar filters, search, archive, linked follow-ups for merged Features. (Owner notifications are in: see ticket 22. The factory posts one message per new need to an ntfy-style URL.)
 - Auto-merge or any deployment.
 - App login or multi-user support.
 - A container per Ticket.

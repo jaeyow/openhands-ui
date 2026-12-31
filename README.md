@@ -60,6 +60,14 @@ and `FACTORY_TAILNET_ALLOWED_LOGINS` can narrow it to named logins.
 If you change the preview ports, regenerate the Tailscale config: `python3 tailscale/make_serve_config.py <first> <count>`.
 For local development without Tailscale use `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`.
 
+## Notifications
+
+Set `FACTORY_NOTIFY_URL` (for example `https://ntfy.sh/<a-long-random-topic>`) and `FACTORY_PUBLIC_URL` (the tailnet
+address you open the app at) in `.env`. The factory sends one message per new need (a Spec or Ticket set to review, a
+stopped ticket, a pull request ready), once only, even across restarts. On an iPad or iPhone, install the ntfy app and
+subscribe to the same topic. A message never contains agent output. If the target is down the build carries on, the
+failure is recorded on the feature and the message is retried.
+
 ## Backups, restore and log retention
 
 - **Backup:** every night (`FACTORY_BACKUP_TIME_UTC`) and after each finished feature, the factory copies a consistent

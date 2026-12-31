@@ -244,6 +244,17 @@ MIGRATIONS = [
     CREATE TRIGGER tickets_position AFTER INSERT ON tickets WHEN NEW.position IS NULL
         BEGIN UPDATE tickets SET position = NEW.id WHERE id = NEW.id; END;
     """,
+    # 17: which "needs the Owner" messages were sent, so none is ever sent twice (even after a restart)
+    """
+    CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        need_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE (feature_id, need_key)
+    );
+    """,
 ]
 
 

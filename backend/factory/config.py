@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     backup_retry_minutes: int = 15         # after a failed backup
     log_retention_days: int = 90
 
+    # Notifications to the Owner's phone or tablet (an ntfy-style URL: the factory POSTs a text message to it).
+    notify_url: str = ""                   # empty = no notifications
+    notify_token: SecretStr = SecretStr("")  # optional: sent as a Bearer token (for a protected ntfy topic)
+    public_url: str = ""                   # how the Owner reaches this app, e.g. https://factory.example.ts.net (for links)
+    notify_retry_seconds: float = 60.0     # after a failed send, wait this long before trying that message again
+
 
 def _derive(settings: "Settings") -> "Settings":
     """With a tailnet name set and no explicit preview address, previews are served on the tailnet host."""
