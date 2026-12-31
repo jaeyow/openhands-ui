@@ -235,6 +235,15 @@ MIGRATIONS = [
     ALTER TABLE tickets ADD COLUMN source TEXT;
     ALTER TABLE features ADD COLUMN source TEXT;
     """,
+    # 16: the Owner can delete a ticket that has not started (kept, hidden, so its number is never reused)
+    # and reorder the ones that have not started (position decides the order; it starts equal to the id)
+    """
+    ALTER TABLE tickets ADD COLUMN deleted_at TEXT;
+    ALTER TABLE tickets ADD COLUMN position REAL;
+    UPDATE tickets SET position = id;
+    CREATE TRIGGER tickets_position AFTER INSERT ON tickets WHEN NEW.position IS NULL
+        BEGIN UPDATE tickets SET position = NEW.id WHERE id = NEW.id; END;
+    """,
 ]
 
 

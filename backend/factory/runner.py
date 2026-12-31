@@ -767,6 +767,47 @@ class Runner:
             self._event("ticket.completed", "factory", feature, ticket, seq=ticket["seq"])
         self._store.update_agent_run(run["id"], usage=info.usage, status="finished", ended=True)
 
+    # --- the Owner changes tickets that have not started -----------------------------------
+    def _changeable_ticket(self, feature_id: int, seq: int) -> dict:
+        """A real ticket still in To do on a feature that is being built. Raises LookupError or ValueError."""
+        feature = self._store.get_feature(feature_id)
+        ticket = next((t for t in self._store.list_tickets(feature_id) if t["seq"] == seq), None)
+        if ticket is None:
+            raise LookupError(f"No ticket {seq}.")
+        if feature["step"] not in ("building", "imported") or feature["status"] == "abandoned":
+            raise ValueError("Tickets can only be changed while a feature is being built.")
+        if ticket["stage"] != "todo":
+            raise ValueError(f"Ticket {seq} has already started, so it can no longer be changed.")
+        return ticket
+
+    async def edit_ticket(self, feature_id: int, seq: int, changes: dict) -> dict:
+        async with self._lock:  # a pass may be starting this ticket right now
+            ticket = self._changeable_ticket(feature_id, seq)
+            updated = self._store.update_ticket(ticket["id"], changes)
+            self._store.add_event("ticket.edited", "owner", {"seq": seq, "fields": sorted(changes)},
+                                  feature_id=feature_id, ticket_id=ticket["id"])
+            return updated
+
+    async def delete_ticket(self, feature_id: int, seq: int) -> None:
+        async with self._lock:
+            ticket = self._changeable_ticket(feature_id, seq)
+            self._store.delete_ticket(ticket["id"])
+            self._store.add_event("ticket.deleted", "owner", {"seq": seq, "title": ticket["title"]},
+                                  feature_id=feature_id, ticket_id=ticket["id"])
+
+    async def reorder_tickets(self, feature_id: int, order: list[int]) -> None:
+        """`order` is the new order of every To do ticket. Tickets that started or finished do not move."""
+        async with self._lock:
+            feature = self._store.get_feature(feature_id)
+            if feature["step"] not in ("building", "imported") or feature["status"] == "abandoned":
+                raise ValueError("Tickets can only be changed while a feature is being built.")
+            todo = {t["seq"]: t for t in self._store.list_tickets(feature_id) if t["stage"] == "todo"}
+            if sorted(order) != sorted(todo) or len(set(order)) != len(order) or not order:
+                raise ValueError("List every ticket that has not started, once each: "
+                                 f"{', '.join(map(str, sorted(todo))) or 'there are none'}.")
+            self._store.reorder_tickets([todo[seq] for seq in order])
+            self._store.add_event("tickets.reordered", "owner", {"order": order}, feature_id=feature_id)
+
     # --- stopping and retrying -----------------------------------------------------------
     def _stop(self, fid: int, ticket: dict | None, reason: str, attention: dict | None = None,
               step: str = "building") -> None:

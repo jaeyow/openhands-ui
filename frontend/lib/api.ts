@@ -48,7 +48,15 @@ const act = (url: string, body?: unknown) => post(url, body).then((r) => json<Fe
 const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
+const send = (method: string, url: string, body?: unknown) =>
+  fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
 export const api = {
+  editTicket: (id: number, seq: number, t: { title: string; what_to_build: string; acceptance: string[] }) =>
+    send("PUT", `/api/features/${id}/tickets/${seq}`, t).then((r) => json<Ticket>(r)),
+  deleteTicket: (id: number, seq: number) => send("DELETE", `/api/features/${id}/tickets/${seq}`).then((r) => json<Feature>(r)),
+  reorderTickets: (id: number, order: number[]) =>
+    send("POST", `/api/features/${id}/tickets/reorder`, { order }).then((r) => json<Ticket[]>(r)),
   addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string }) =>
     post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
   importTickets: (folder: string, title: string) =>

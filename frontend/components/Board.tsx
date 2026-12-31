@@ -6,6 +6,7 @@ import { api, Ticket } from "@/lib/api";
 import AddTicket from "./AddTicket";
 import AttentionPanel from "./AttentionPanel";
 import BackupBanner from "./BackupBanner";
+import TodoCardActions from "./TodoCardActions";
 import ControlBar from "./ControlBar";
 import { useFactory } from "./FactoryShell";
 
@@ -31,6 +32,10 @@ export default function Board() {
   const [loaded, setLoaded] = useState<{ id: number | null; tickets: Ticket[] }>({ id: null, tickets: [] });
   const tickets = loaded.id === featureId ? loaded.tickets : [];
 
+  const [reload, setReload] = useState(0);
+  const todo = tickets.filter((t) => t.stage === "todo" && !t.system);
+  const changeable = selected && ["building", "imported"].includes(selected.step) && selected.status !== "abandoned";
+
   useEffect(() => {
     if (featureId === null) return;
     let stop = false;
@@ -39,7 +44,7 @@ export default function Board() {
     load();
     const t = setInterval(load, 3000);
     return () => { stop = true; clearInterval(t); };
-  }, [featureId]);
+  }, [featureId, reload]);
   return (
     <main>
       <BackupBanner />
@@ -108,6 +113,10 @@ export default function Board() {
                   {t.risk !== "none" && <span className="tag risk">risk: {t.risk}</span>}
                   {t.blocked_by.length > 0 && <span className="tag">after {t.blocked_by.join(", ")}</span>}
                 </span>
+                {changeable && t.stage === "todo" && !t.system && selected && (
+                  <TodoCardActions key={`${t.id}-${t.title}-${t.body}`} featureId={selected.id} ticket={t} todo={todo}
+                    onChange={() => setReload((n) => n + 1)} />
+                )}
               </article>
             ))}
             {tickets.filter((t) => t.stage === key).length === 0 && <p className="empty">No tickets</p>}

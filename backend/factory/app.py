@@ -67,6 +67,16 @@ class NewTicket(BaseModel):
     clarity: str = "unclear"
 
 
+class TicketEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    what_to_build: str | None = Field(default=None, min_length=1, max_length=8000)
+    acceptance: list[str] | None = Field(default=None, max_length=30)
+
+
+class TicketOrder(BaseModel):
+    order: list[int] = Field(max_length=200)
+
+
 class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
 
@@ -400,6 +410,36 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"]},
                         feature_id=feature_id, ticket_id=ticket["id"])
         return ticket
+
+    async def _change_ticket(feature_id: int, action):
+        _feature(feature_id)
+        try:
+            return await action
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.put("/api/features/{feature_id}/tickets/{seq}")
+    async def edit_ticket(feature_id: int, seq: int, body: TicketEdit):
+        changes: dict = {}
+        if body.title is not None:
+            changes["title"] = " ".join(body.title.split())
+        if body.what_to_build is not None:
+            changes["body"] = body.what_to_build.strip()
+        if body.acceptance is not None:
+            changes["acceptance"] = [c.strip() for c in body.acceptance if c.strip()]
+        return await _change_ticket(feature_id, runner.edit_ticket(feature_id, seq, changes))
+
+    @app.post("/api/features/{feature_id}/tickets/reorder")
+    async def reorder_tickets(feature_id: int, body: TicketOrder):
+        await _change_ticket(feature_id, runner.reorder_tickets(feature_id, body.order))
+        return store.list_tickets(feature_id)
+
+    @app.delete("/api/features/{feature_id}/tickets/{seq}")
+    async def delete_ticket(feature_id: int, seq: int):
+        await _change_ticket(feature_id, runner.delete_ticket(feature_id, seq))
+        return store.get_feature(feature_id)
 
     @app.post("/api/features/{feature_id}/tickets/{seq}/retry")
     async def retry_ticket(feature_id: int, seq: int):
