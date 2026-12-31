@@ -22,7 +22,7 @@ from .routing import prompt_tokens, route_ticket
 from .store import Store
 
 EXCERPT = 3000
-_BLOCKED = object()  # `_next_ticket`: tickets are left, but every one of them is waiting on another
+_BLOCKED = object()  # `_tickets_to_advance`: tickets are left, but every one of them is waiting on another
 
 
 def _branch(feature_id: int) -> str:
@@ -113,23 +113,31 @@ class Runner:
         tickets = self._store.list_tickets(fid, include_system=True)
         if not tickets:  # every ticket was deleted: nothing to build
             return
-        current = self._next_ticket(tickets)
-        if current is _BLOCKED:
+        chosen = self._tickets_to_advance(tickets)
+        if chosen is _BLOCKED:
             self._stop_blocked(fid, tickets)
             return
-        if current is not None:
-            current = self._account_time(feature, current)
-            hit = self._caps_hit(feature, current)
-            if hit:
-                await self._cap_stop(feature, current, hit)
-                return
-        if current is None:
+        if not chosen:
             if tickets[-1].get("system") == "feature_verify":  # the whole-feature check has passed
                 self._store.set_step(fid, "publishing", "active")
                 self._store.add_event("feature.built", "factory", {"tickets": len(tickets) - 1}, feature_id=fid)
             else:
                 self._start_feature_check(feature)
-        elif current["stage"] == "todo":
+            return
+        gap = self._working_gap(feature)  # the same time passed for every ticket worked in this pass
+        for current in chosen:
+            current = self._account_time(feature, current, gap)
+            hit = self._caps_hit(feature, current)
+            if hit:
+                await self._cap_stop(feature, current, hit)
+                return
+            await self._advance(feature, current)
+            now = self._store.get_feature(fid)
+            if now["step"] != "building" or now["status"] != "active":  # a ticket stopped the feature
+                return
+
+    async def _advance(self, feature: dict, current: dict) -> None:
+        if current["stage"] == "todo":
             await self._start_developer(feature, current)
         elif current["stage"] == "in_progress":
             await self._check_developer(feature, current)
@@ -138,19 +146,23 @@ class Runner:
         elif current["stage"] == "verifying":
             await self._check_verifier(feature, current)
 
-    def _next_ticket(self, tickets: list[dict]):
-        """The ticket to work on now: one already under way, else the first To do ticket whose blockers are all
-        completed. Deleted tickets block nothing. The whole-feature check comes only after every real ticket.
-        Returns `_BLOCKED` when tickets are left but none of them can start."""
+    def _tickets_to_advance(self, tickets: list[dict]):
+        """The tickets to work on in this pass: every ticket already under way, plus new To do tickets whose
+        blockers are all completed, up to `max_parallel_tickets` in all. Deleted tickets block nothing. The
+        whole-feature check comes only after every real ticket. An empty list means everything is done;
+        `_BLOCKED` means tickets are left but none of them can start."""
         real = [t for t in tickets if not t.get("system")]
         unfinished = [t for t in real if t["stage"] != "completed"]
         if not unfinished:
-            return next((t for t in tickets if t["stage"] != "completed"), None)
+            check = next((t for t in tickets if t["stage"] != "completed"), None)
+            return [check] if check else []
+        under_way = [t for t in unfinished if t["stage"] != "todo"]
         done = {t["seq"] for t in real if t["stage"] == "completed"}
-        for t in unfinished:
-            if t["stage"] != "todo" or all(b in done or b not in {r["seq"] for r in real} for b in t["blocked_by"]):
-                return t
-        return _BLOCKED
+        known = {t["seq"] for t in real}
+        room = max(1, self._settings.max_parallel_tickets) - len(under_way)
+        starting = [t for t in unfinished if t["stage"] == "todo"
+                    and all(b in done or b not in known for b in t["blocked_by"])][:max(room, 0)]
+        return under_way + starting or _BLOCKED
 
     def _stop_blocked(self, fid: int, tickets: list[dict]) -> None:
         done = {t["seq"] for t in tickets if not t.get("system") and t["stage"] == "completed"}
@@ -819,7 +831,12 @@ class Runner:
             dev_run = self._store.ticket_runs(ticket["id"], "developer")[-1]
             await self._round_failed(feature, ticket, dev_run, "verify", notes, trigger=f"verify:{run['engine_run_id']}")
         else:
-            head = await git.integrate(self._feature_repo(fid), workspace, f"ticket-{ticket['seq']}", _branch(fid))
+            try:
+                head = await git.integrate(self._feature_repo(fid), workspace, f"ticket-{ticket['seq']}", _branch(fid))
+            except git.MergeConflict as exc:  # only with parallel tickets: another ticket changed the same lines
+                self._stop(fid, ticket, f"Ticket {ticket['seq']} conflicts with work already merged ({exc}). "
+                                        "Retry it to build it again on top of that work, or abandon the feature.")
+                return
             if not self._seen(fid, ticket, "ticket.integrated", head=head):
                 self._event("ticket.integrated", "factory", feature, ticket, head=head)
             self._store.set_ticket_stage(ticket["id"], "completed")
@@ -920,17 +937,23 @@ class Runner:
     def _cap(self, feature_id: int, ticket_id: int | None, name: str, base: float) -> float:
         return base + self._store.cap_extra(feature_id, ticket_id, name)
 
-    def _account_time(self, feature: dict, ticket: dict) -> dict:
+    def _working_gap(self, feature: dict) -> float:
+        """Seconds of working time since the last pass. A long gap (paused, waiting for the Owner, server down)
+        counts for at most `max_active_step_seconds`, so waiting never uses up a Cap."""
+        last = self._store.last_tick(feature["id"])
+        if not last:
+            return 0.0
+        return max(0.0, min((self.clock() - datetime.fromisoformat(last)).total_seconds(),
+                            self._settings.max_active_step_seconds))
+
+    def _account_time(self, feature: dict, ticket: dict, gap: float | None = None) -> dict:
         """Add the time since the last pass to the ticket's (and open run's) working time.
 
         Only passes where the feature is active reach here, and a long gap (paused, waiting for the
         Owner, server down) counts for at most `max_active_step_seconds`, so waiting never uses up a Cap."""
         now = self.clock()
-        last = self._store.last_tick(feature["id"])
-        gap = 0.0
-        if last:
-            gap = max(0.0, min((now - datetime.fromisoformat(last)).total_seconds(),
-                               self._settings.max_active_step_seconds))
+        if gap is None:
+            gap = self._working_gap(feature)
         run = self._store.open_run(ticket["id"]) if ticket["stage"] != "todo" else None
         if gap and ticket["stage"] != "todo":
             self._store.add_active_time(feature["id"], ticket["id"], run["id"] if run else None, gap, now.isoformat())
@@ -1004,19 +1027,25 @@ class Runner:
         self._event("cap.raised", "owner", feature, ticket, cap=att["cap"], extra=base, new_limit=att["limit"] + base)
 
     # --- pause, resume, cancel, abandon ------------------------------------------------------
-    def _current_ticket(self, feature_id: int) -> dict | None:
-        return next((t for t in self._store.list_tickets(feature_id, include_system=True)
-                     if t["stage"] != "completed"), None)
+    def _open_runs(self, feature_id: int) -> list[dict]:
+        """The agent runs of every ticket under way (several with parallel tickets)."""
+        runs = (self._store.open_run(t["id"]) for t in self._store.list_tickets(feature_id, include_system=True)
+                if t["stage"] not in ("todo", "completed"))
+        return [r for r in runs if r]
+
+    def _running_tickets(self, feature_id: int) -> list[dict]:
+        return [t for t in self._store.list_tickets(feature_id, include_system=True)
+                if t["stage"] not in ("todo", "completed")]
 
     async def pause(self, feature_id: int) -> None:
         feature = self._store.get_feature(feature_id)
         if feature["step"] != "building" or feature["status"] != "active":
             raise ValueError("Only a feature that is building can be paused.")
-        ticket = self._current_ticket(feature_id)
-        run = self._store.open_run(ticket["id"]) if ticket else None
+        runs = self._open_runs(feature_id)
         self._store.set_status(feature_id, "paused")
-        if run:
-            await self._engine.pause(run["engine_run_id"])
+        if runs:
+            for run in runs:
+                await self._engine.pause(run["engine_run_id"])
             self._store.set_pause(feature_id, "pausing")  # soft: settled once the agent goes quiet
         else:
             self._store.set_pause(feature_id, "paused")
@@ -1024,12 +1053,11 @@ class Runner:
 
     async def _settle_pause(self, feature: dict) -> None:
         fid = feature["id"]
-        ticket = self._current_ticket(fid)
-        run = self._store.open_run(ticket["id"]) if ticket else None
-        if run is None:
+        runs = self._open_runs(fid)
+        if not runs:
             self._store.set_pause(fid, "paused")
             return
-        count = len(await self._engine.events(run["engine_run_id"]))
+        count = sum([len(await self._engine.events(run["engine_run_id"])) for run in runs])
         info = self._store.pause_info(fid)
         now = self.clock()
         if info["pause_seen_events"] != count:
@@ -1042,9 +1070,7 @@ class Runner:
         feature = self._store.get_feature(feature_id)
         if feature["status"] != "paused":
             raise ValueError("The feature is not paused.")
-        ticket = self._current_ticket(feature_id)
-        run = self._store.open_run(ticket["id"]) if ticket else None
-        if run:
+        for run in self._open_runs(feature_id):
             info = await self._engine.get_run(run["engine_run_id"])
             if info.status is RunStatus.PAUSED:  # still held; a finished run is simply collected by the next pass
                 await self._engine.resume(run["engine_run_id"])
@@ -1086,9 +1112,9 @@ class Runner:
         feature = self._store.get_feature(feature_id)
         if feature["status"] in ("abandoned", "completed"):
             raise ValueError("The feature is already finished.")
-        ticket = self._current_ticket(feature_id)
-        if ticket and feature["step"] == "building":
-            await self._halt(feature, ticket, "abandoned")
+        if feature["step"] == "building":
+            for ticket in self._running_tickets(feature_id):
+                await self._halt(feature, ticket, "abandoned")
         await self._release_previews(feature_id)  # including the preview kept running during pull request review
         self._store.set_attention(feature_id, None)
         self._store.set_pause(feature_id, None)
@@ -1220,7 +1246,7 @@ class Runner:
     async def add_feedback_ticket(self, feature_id: int, fields: dict, source: str) -> dict:
         """A failing CI check or a reviewer's comment becomes one more ticket and the feature goes back to building.
 
-        No other rule changes: the new ticket is the last one, so `_next_ticket` runs it, and because the last ticket is
+        No other rule changes: the new ticket is the last one, so `_tickets_to_advance` runs it, and because the last ticket is
         then not the old whole-feature check, `_step` starts a fresh whole-feature check after it (the old one stays
         in the record). The same branch is pushed and the same pull request refreshed by `_publish`."""
         async with self._lock:
