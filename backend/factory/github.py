@@ -15,6 +15,8 @@ class PullRequests(Protocol):
     async def create_draft(self, head: str, base: str, title: str, body: str) -> dict: ...
     async def update(self, number: int, title: str, body: str) -> None: ...
     async def mark_ready(self, number: int, node_id: str) -> None: ...
+    async def check_runs(self, sha: str) -> list[dict]: ...
+    async def comments(self, number: int) -> list[dict]: ...
 
 
 class GitHubClient:
@@ -62,3 +64,30 @@ class GitHubClient:
                      "{ pullRequest { isDraft } } }", "variables": {"id": node_id}})
         if d.get("errors"):
             raise GitHubError(f"could not mark the pull request ready: {d['errors'][0].get('message', '')[:200]}")
+
+    # --- what GitHub says about the pull request after it opened (read only) ---------------------
+    async def check_runs(self, sha: str) -> list[dict]:
+        """The CI check runs of a commit: id, name, status, conclusion, title, summary, url."""
+        d = await self._req("GET", f"https://api.github.com/repos/{self._repo}/commits/{sha}/check-runs",
+                            params={"per_page": 100})
+        out = []
+        for c in d.get("check_runs", []):
+            o = c.get("output") or {}
+            out.append({"id": c["id"], "name": c["name"], "status": c.get("status"), "conclusion": c.get("conclusion"),
+                        "title": o.get("title") or "", "summary": o.get("summary") or "",
+                        "url": c.get("html_url") or ""})
+        return out
+
+    async def comments(self, number: int) -> list[dict]:
+        """Reviews, inline review comments and conversation comments: id, kind, author, body, path, url."""
+        base = f"https://api.github.com/repos/{self._repo}"
+        out = []
+        for kind, url in (("review", f"{base}/pulls/{number}/reviews"), ("inline", f"{base}/pulls/{number}/comments"),
+                          ("issue", f"{base}/issues/{number}/comments")):
+            for c in await self._req("GET", url, params={"per_page": 100}):
+                body = c.get("body") or ""
+                if kind == "review" and not body.strip():
+                    continue  # an approval or a bundle of inline comments with no text of its own
+                out.append({"id": c["id"], "kind": kind, "author": (c.get("user") or {}).get("login") or "unknown",
+                            "body": body, "path": c.get("path"), "url": c.get("html_url") or ""})
+        return out

@@ -28,6 +28,11 @@ export type PrSummary = {
   verification: { verdict: string; notes: string } | null;
   preview: { status: string; port: number; url: string } | null;
 };
+export type PrFeedback = {
+  checks: { key: string; name: string; state: "passing" | "failing" | "running"; conclusion: string | null; url: string; summary: string }[];
+  comments: { key: string; kind: "review" | "inline" | "issue"; author: string; path: string | null; url: string; body: string }[];
+  error: string | null;
+};
 export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
@@ -65,6 +70,8 @@ export const api = {
   backups: () => fetch("/api/backups", { cache: "no-store" }).then((r) => json<{ status: BackupStatus }>(r)),
   backupNow: () => post("/api/backups/run").then((r) => (r.ok ? undefined : json<never>(r))),
   pr: (id: number) => fetch(`/api/features/${id}/pr`, { cache: "no-store" }).then((r) => json<PrSummary>(r)),
+  prFeedback: (id: number) => fetch(`/api/features/${id}/pr/feedback`, { cache: "no-store" }).then((r) => json<PrFeedback>(r)),
+  feedbackTicket: (id: number, item: string) => post(`/api/features/${id}/pr/feedback-ticket`, { item }).then((r) => json<Ticket>(r)),
   approvePr: (id: number) => act(`/api/features/${id}/pr/approve`),
   sendBackPr: (id: number, reason: string) => act(`/api/features/${id}/pr/send-back`, { reason }),
   restartPreview: (id: number) => post(`/api/features/${id}/pr/preview`).then((r) => json<PrSummary>(r)),

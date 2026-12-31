@@ -1217,6 +1217,24 @@ class Runner:
         self._store.set_step(feature_id, "tickets_drafting", "active")
         await relay(feature_id, reason)
 
+    async def add_feedback_ticket(self, feature_id: int, fields: dict, source: str) -> dict:
+        """A failing CI check or a reviewer's comment becomes one more ticket and the feature goes back to building.
+
+        No other rule changes: the new ticket is the last one, so `_next_ticket` runs it, and because the last ticket is
+        then not the old whole-feature check, `_step` starts a fresh whole-feature check after it (the old one stays
+        in the record). The same branch is pushed and the same pull request refreshed by `_publish`."""
+        async with self._lock:
+            feature = self._store.get_feature(feature_id)
+            if feature["step"] != "pr_review" or feature["status"] == "abandoned":
+                raise ValueError("There is no pull request waiting for your decision.")
+            await self._stop_review_preview(feature_id)
+            ticket = self._store.add_ticket(feature_id, **fields)
+            self._store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"],
+                                                            "from": source}, feature_id=feature_id, ticket_id=ticket["id"])
+            self._store.set_step(feature_id, "building", "active")
+            self._store.mark_tick(feature_id, self.clock().isoformat())
+            return ticket
+
     async def retry_publish(self, feature_id: int) -> None:
         feature = self._store.get_feature(feature_id)
         att = feature["attention"]
