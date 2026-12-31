@@ -21,7 +21,7 @@ from .runner import Runner
 from . import views
 from .github import GitHubClient, GitHubError, PullRequests
 from .store import Store
-from .tickets_plan import parse_ticket_set
+from .tickets_plan import CLARITIES, KINDS, RISKS, SIZES, parse_ticket_set
 
 
 class StartRun(BaseModel):
@@ -55,6 +55,16 @@ class Abandon(BaseModel):
 class RouteOverride(BaseModel):
     profile: Profile | None = None  # null clears the override
     reason: str = Field(default="", max_length=500)
+
+
+class NewTicket(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    what_to_build: str = Field(min_length=1, max_length=8000)
+    acceptance: list[str] = Field(default_factory=list, max_length=30)
+    kind: str = "code"
+    risk: str = "none"
+    size: str = "medium"
+    clarity: str = "unclear"
 
 
 class ChatMessage(BaseModel):
@@ -371,6 +381,25 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except EngineError:
             pass
         return store.get_feature(feature_id)
+
+    @app.post("/api/features/{feature_id}/tickets", status_code=201)
+    async def add_ticket(feature_id: int, body: NewTicket):
+        """The Owner adds a ticket while the feature is still being built. It takes the next number and runs
+        after the tickets already planned; the whole-feature check then covers it too."""
+        feature = _feature(feature_id)
+        if feature["step"] not in ("building", "imported") or feature["status"] == "abandoned":
+            raise HTTPException(409, "Tickets can be added while a feature is being built. For a finished "
+                                     "feature, send the pull request back instead.")
+        for value, allowed, name in ((body.kind, KINDS, "kind"), (body.risk, RISKS, "risk"),
+                                     (body.size, SIZES, "size"), (body.clarity, CLARITIES, "clarity")):
+            if value not in allowed:
+                raise HTTPException(422, f"{name} must be one of {', '.join(allowed)}.")
+        criteria = [c.strip() for c in body.acceptance if c.strip()]
+        ticket = store.add_ticket(feature_id, " ".join(body.title.split()), body.what_to_build.strip(), criteria,
+                                  [], body.kind, body.risk, body.size, body.clarity)
+        store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"]},
+                        feature_id=feature_id, ticket_id=ticket["id"])
+        return ticket
 
     @app.post("/api/features/{feature_id}/tickets/{seq}/retry")
     async def retry_ticket(feature_id: int, seq: int):

@@ -164,6 +164,17 @@ class Store:
                  set_id, json.dumps([b + offset for b in t.blocked_by]), t.kind, t.risk, t.size, t.clarity,
                  self._redactor.redact(json.dumps(t.acceptance))))
 
+    def add_ticket(self, feature_id: int, title: str, body: str, acceptance: list[str], blocked_by: list[int],
+                   kind: str, risk: str, size: str, clarity: str) -> dict:
+        """One more ticket for a feature that already has some; it takes the next number and runs last."""
+        seq = self.max_ticket_seq(feature_id) + 1
+        tid = self.db.execute(
+            "INSERT INTO tickets (feature_id, seq, title, body, blocked_by, kind, risk, size, clarity, acceptance)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (feature_id, seq, self._redactor.redact(title), self._redactor.redact(body), json.dumps(blocked_by),
+             kind, risk, size, clarity, self._redactor.redact(json.dumps(acceptance)))).lastrowid
+        return self.get_ticket(tid)
+
     @staticmethod
     def _ticket(r) -> dict:
         d = dict(r)

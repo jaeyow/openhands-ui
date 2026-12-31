@@ -49,6 +49,8 @@ const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
 export const api = {
+  addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string }) =>
+    post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
   importTickets: (folder: string, title: string) =>
     post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),
   startImported: (id: number) => post(`/api/features/${id}/start`).then((r) => json<Feature>(r)),

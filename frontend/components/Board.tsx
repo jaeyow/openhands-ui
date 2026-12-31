@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, Ticket } from "@/lib/api";
+import AddTicket from "./AddTicket";
 import AttentionPanel from "./AttentionPanel";
 import BackupBanner from "./BackupBanner";
 import ControlBar from "./ControlBar";
@@ -64,6 +65,7 @@ export default function Board() {
       )}
       {selected && <AttentionPanel feature={selected} />}
       {selected && <ControlBar feature={selected} tickets={tickets} />}
+      {selected && <AddTicket feature={selected} />}
       {selected?.step === "spec_review" && (
         <Link className="banner" href={`/features/${selected.id}/spec`}>
           The Spec is waiting for your decision. Review it →

@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     max_active_step_seconds: float = 60.0  # longest gap between passes that still counts as working time
     stall_resume_seconds: float = 60.0  # an idle or paused agent on an active feature is nudged after this long
     stall_silent_minutes: float = 15.0  # an agent that is "running" but silent this long is interrupted and resumed
+    max_context_restarts: int = 3  # fresh runs per ticket role after the agent runs out of context, before asking the Owner
     pause_settle_seconds: float = 10.0  # a soft pause is settled once the agent has been quiet this long
     qwen_profiles: str = "omp,default"  # profiles whose tokens (not money) are capped
     verifier_profile: str = "claude-code"

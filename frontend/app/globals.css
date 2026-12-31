@@ -169,3 +169,7 @@ th { background: #eef1f6; white-space: nowrap; }
 
 .navlink { margin-right: auto; margin-left: 12px; color: var(--accent); font-weight: 600; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
 .tag.imported { background: #efe3ff; color: #50208a; }
+
+.add-ticket { display: grid; gap: 10px; margin: 0 0 12px; max-width: 640px; }
+.add-ticket label { display: grid; gap: 4px; font-weight: 600; }
+.add-ticket input, .add-ticket textarea, .add-ticket select { font: inherit; padding: 8px 10px; border: 1px solid #c8cfd9; border-radius: 10px; }

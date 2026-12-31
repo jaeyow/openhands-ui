@@ -17,7 +17,7 @@ from .actions import final_action, parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, EngineNotFound, Profile, RunInfo, RunStatus, agent_replied
 from .github import GitHubError, PullRequests
-from .limits import limit_reset
+from .limits import context_exceeded, limit_reset
 from .routing import route_ticket
 from .store import Store
 
@@ -170,6 +170,26 @@ class Runner:
                     until=until.isoformat(), message=reply[:300])
         return True
 
+    async def _out_of_context(self, feature: dict, ticket: dict, run: dict, info: RunInfo) -> bool:
+        """If the run died because the conversation outgrew the model's context window, let a fresh run carry on.
+
+        Like a usage limit this is not a failure: the work already in the workspace is kept, and the next run starts
+        with an empty context. It is tried a few times per ticket and role before the Owner is asked."""
+        engine_id = run["engine_run_id"]
+        text = await self._engine.final_response(engine_id) or ""
+        if not context_exceeded(text):  # an error event often says it when the final response does not
+            events = await self._engine.events(engine_id)
+            text = " ".join(f"{e.summary} {e.raw}" for e in events[-8:] if "error" in e.kind.lower())
+        if not context_exceeded(text):
+            return False
+        if self._store.count_events(feature["id"], "run.context_restarted", ticket["id"]) >= (
+                self._settings.max_context_restarts):
+            return False
+        self._store.update_agent_run(run["id"], usage=info.usage, status="context_exceeded", ended=True)
+        self._event("run.context_restarted", "factory", feature, ticket, run=engine_id, role=run["role"],
+                    message=text[:300])
+        return True
+
     async def _watch(self, feature: dict, ticket: dict, run: dict, info: RunInfo) -> None:
         """An agent the engine does not report as working, or that has gone silent, gets a nudge (after a
         crash or a reboot of the agent server, runs can be left idle, paused or silently dead)."""
@@ -270,7 +290,7 @@ class Runner:
         run = runs[-1]
         await self._prepare_workspace(fid, ticket["seq"])  # idempotent; a crash may have left it unmade
         if run["status"] == "rate_limited":  # the limit has reset (the feature was asleep until now)
-            await self._restart_developer_after_limit(feature, ticket, run)
+            await self._restart_developer(feature, ticket, run, "a usage limit")
             return
         info = await self._info(run)
         self._store.update_agent_run(run["id"], usage=info.usage)
@@ -281,6 +301,9 @@ class Runner:
             return
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
             if await self._usage_limit(feature, ticket, run, info):
+                return
+            if await self._out_of_context(feature, ticket, run, info):
+                await self._restart_developer(feature, ticket, run, "the agent ran out of context")
                 return
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
             self._stop(fid, ticket, f"The Developer run ended with status {info.status.value}.")
@@ -308,7 +331,7 @@ class Runner:
         self._store.set_ticket_stage(ticket["id"], "reviewing")
         self._event("ticket.stage", "factory", feature, ticket, stage="reviewing")
 
-    async def _restart_developer_after_limit(self, feature: dict, ticket: dict, old: dict) -> None:
+    async def _restart_developer(self, feature: dict, ticket: dict, old: dict, cause: str) -> None:
         """A fresh Developer run in the same workspace, told to pick up from what is already there."""
         fid = feature["id"]
         if any(r["id"] > old["id"] for r in self._store.ticket_runs(ticket["id"], "developer")):
@@ -316,12 +339,12 @@ class Runner:
         run_id = str(uuid.uuid4())
         pending = f"\n\nThe last thing you were asked to fix:\n{old['pending_feedback']}" if old["pending_feedback"] else ""
         prompt = (old["prompt"] + "\n\n## You are continuing\n"
-                  "Your previous session was cut off by a usage limit. Look at `git log` and `git status` to see what "
+                  f"Your previous session was cut off by {cause}. Look at `git log` and `git status` to see what "
                   "is already done, then finish the task, make sure the build and tests pass, and commit." + pending)
         agent_run = self._store.create_agent_run(
             fid, "developer", old["profile"], run_id, ticket_id=ticket["id"], route_reason=old["route_reason"],
             model=old["model"], prompt=prompt, workspace=old["workspace"])
-        self._event("run.restarted", "factory", feature, ticket, role="developer", after="usage limit",
+        self._event("run.restarted", "factory", feature, ticket, role="developer", after=cause,
                     run=run_id, agent_run=agent_run)
         await self._engine.start_run(Profile(old["profile"]), old["workspace"], prompt, run_id=run_id)
 
@@ -488,6 +511,8 @@ class Runner:
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
             if await self._usage_limit(feature, ticket, run, info):
                 return  # the next pass after the reset starts a fresh Reviewer
+            if await self._out_of_context(feature, ticket, run, info):
+                return  # the next pass starts a fresh Reviewer
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
             self._stop(fid, ticket, f"The Reviewer run ended with status {info.status.value}.")
             return
@@ -694,6 +719,8 @@ class Runner:
         if info.status in (RunStatus.ERROR, RunStatus.STUCK):
             if await self._usage_limit(feature, ticket, run, info):
                 return  # the Preview stays up; a fresh Verifier starts after the reset
+            if await self._out_of_context(feature, ticket, run, info):
+                return  # the Preview stays up; the next pass starts a fresh Verifier
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
             if preview:
                 await self._stop_preview(feature, ticket, preview)
