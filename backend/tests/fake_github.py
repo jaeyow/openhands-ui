@@ -6,6 +6,8 @@ class FakeGitHub:
     def __init__(self):
         self.prs: dict[int, dict] = {}
         self.calls: list[tuple] = []
+        self.checks: list[dict] = []    # as GitHubClient.check_runs returns them
+        self.feedback: list[dict] = []  # as GitHubClient.comments returns them
         self.fail_next: dict[str, int] = {}  # method name -> how many calls should fail with a GitHubError
 
     def _maybe_fail(self, name: str):
@@ -36,3 +38,14 @@ class FakeGitHub:
         self.calls.append(("mark_ready", number))
         self._maybe_fail("mark_ready")
         self.prs[number]["draft"] = False
+
+    # what GitHub would say about the pull request after it opened (tests fill these in)
+    async def check_runs(self, sha):
+        self.calls.append(("check_runs", sha))
+        self._maybe_fail("check_runs")
+        return list(self.checks)
+
+    async def comments(self, number):
+        self.calls.append(("comments", number))
+        self._maybe_fail("comments")
+        return list(self.feedback)

@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
-from . import importer, retention
+from . import feedback, importer, retention
 from .backup import Backup, BackupError
 from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
@@ -566,6 +566,47 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     async def get_pr(feature_id: int):
         feature = _feature(feature_id)
         return await views.pr_summary(store, runner, settings, feature)
+
+    @app.get("/api/features/{feature_id}/pr/feedback")
+    async def get_pr_feedback(feature_id: int):
+        """CI checks and review comments, read from GitHub now. The screen still loads if GitHub does not answer."""
+        feature = _feature(feature_id)
+        pr = store.get_pr(feature_id)
+        if pr is None:
+            return {"checks": [], "comments": [], "error": None}
+        got = await feedback.fetch(runner, github, feature, pr["number"])
+        return {"checks": feedback.checks_view(got["checks"], store.redact),
+                "comments": feedback.comments_view(got["comments"], store.redact), "error": got["error"]}
+
+    class FeedbackItem(BaseModel):
+        item: str = Field(min_length=1, max_length=40)  # "check-<id>" or "<review|inline|issue>-<id>"
+
+    @app.post("/api/features/{feature_id}/pr/feedback-ticket", status_code=201)
+    async def feedback_ticket(feature_id: int, body: FeedbackItem):
+        """Turn one failing check or one comment into a ticket. The text is read from GitHub again here, never taken
+        from the browser, so a ticket always says what GitHub says."""
+        feature = _feature(feature_id)
+        pr = store.get_pr(feature_id)
+        if feature["step"] != "pr_review" or pr is None:
+            raise HTTPException(409, "There is no pull request waiting for your decision.")
+        got = await feedback.fetch(runner, github, feature, pr["number"])
+        if got["error"]:
+            raise HTTPException(502, got["error"])
+        check = next((c for c in got["checks"] if feedback.check_key(c) == body.item), None)
+        comment = next((c for c in got["comments"] if feedback.comment_key(c) == body.item), None)
+        if check is not None:
+            if feedback.check_state(check) != "failing":
+                raise HTTPException(409, "That check is not failing.")
+            fields = feedback.ticket_from_check(check, store.redact)
+        elif comment is not None:
+            fields = feedback.ticket_from_comment(comment, store.redact)
+        else:
+            raise HTTPException(404, "GitHub no longer lists that check or comment.")
+        fields.update(blocked_by=[], kind="code", risk="none", size="medium", clarity="unclear")
+        try:
+            return await runner.add_feedback_ticket(feature_id, fields, body.item)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
 
     @app.post("/api/features/{feature_id}/pr/approve")
     async def approve_pr(feature_id: int):
