@@ -396,20 +396,18 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     async def add_ticket(feature_id: int, body: NewTicket):
         """The Owner adds a ticket while the feature is still being built. It takes the next number and runs
         after the tickets already planned; the whole-feature check then covers it too."""
-        feature = _feature(feature_id)
-        if feature["step"] not in ("building", "imported") or feature["status"] == "abandoned":
-            raise HTTPException(409, "Tickets can be added while a feature is being built. For a finished "
-                                     "feature, send the pull request back instead.")
+        _feature(feature_id)
         for value, allowed, name in ((body.kind, KINDS, "kind"), (body.risk, RISKS, "risk"),
                                      (body.size, SIZES, "size"), (body.clarity, CLARITIES, "clarity")):
             if value not in allowed:
                 raise HTTPException(422, f"{name} must be one of {', '.join(allowed)}.")
-        criteria = [c.strip() for c in body.acceptance if c.strip()]
-        ticket = store.add_ticket(feature_id, " ".join(body.title.split()), body.what_to_build.strip(), criteria,
-                                  [], body.kind, body.risk, body.size, body.clarity)
-        store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"]},
-                        feature_id=feature_id, ticket_id=ticket["id"])
-        return ticket
+        fields = dict(title=" ".join(body.title.split()), body=body.what_to_build.strip(),
+                      acceptance=[c.strip() for c in body.acceptance if c.strip()], blocked_by=[],
+                      kind=body.kind, risk=body.risk, size=body.size, clarity=body.clarity)
+        try:
+            return await runner.add_ticket(feature_id, fields)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
 
     async def _change_ticket(feature_id: int, action):
         _feature(feature_id)

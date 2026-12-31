@@ -126,3 +126,17 @@ def test_bad_folders_are_explained(settings, tmp_path):
     assert "no ticket files" in c.post("/api/import/tickets", json={"folder": "empty"}).json()["detail"]
     assert "same ticket number" in c.post("/api/import/tickets", json={"folder": "dup"}).json()["detail"]
     assert "blocked by ticket 9" in c.post("/api/import/tickets", json={"folder": "unknown"}).json()["detail"]
+
+
+def test_importing_again_does_not_bring_back_a_ticket_the_owner_deleted(settings, tmp_path):
+    root = tmp_path / "root"
+    (root / "tickets").mkdir(parents=True)
+    for n in (1, 2):
+        (root / "tickets" / f"0{n}-t.md").write_text(
+            f"# {n}: Ticket {n}\n\n**What to build:** Do {n}.\n\n**Blocked by:** None\n\n- [ ] works\n")
+    c = client(settings, root)
+    fid = c.post("/api/import/tickets", json={"folder": "tickets"}).json()["feature_id"]
+    assert c.delete(f"/api/features/{fid}/tickets/2").status_code == 200
+    again = c.post("/api/import/tickets", json={"folder": "tickets"}).json()
+    assert again["created"] == 0
+    assert [t["seq"] for t in c.get(f"/api/features/{fid}/tickets").json()] == [1]

@@ -93,3 +93,17 @@ def test_a_bad_ticket_is_refused(live, engine):
     fid = approved_feature(live, engine, SMALL)
     assert live.post(f"/api/features/{fid}/tickets", json={**NEW, "kind": "poem"}).status_code == 422
     assert live.post(f"/api/features/{fid}/tickets", json={**NEW, "title": ""}).status_code == 422
+
+
+def test_the_restart_limit_is_counted_per_role(live, engine):
+    live.app.state.runner._settings.max_context_restarts = 1
+    fid = approved_feature(live, engine, SMALL)
+    d1 = next_run(engine, "developer")
+    engine.fail(d1, OVERFLOW)
+    d2 = next_run(engine, "developer", [d1])
+    play_developer(engine, d2, "a.py")
+    r1 = next_run(engine, "reviewer")
+    engine.fail(r1, OVERFLOW)                       # the Developer used its one restart; the Reviewer still has its own
+    review(engine, already=[r1])
+    verify(engine)
+    wait_for(lambda: stages(live, fid) == ["completed"], "completed")

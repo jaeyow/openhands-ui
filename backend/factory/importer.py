@@ -73,9 +73,12 @@ def import_folder(store: Store, root: str, relative: str, title: str | None = No
     if feature is None:
         feature = store.create_imported_feature(title or f"Imported tickets: {relative}", source)
     existing = {t["seq"]: t for t in store.list_tickets(feature["id"])}
+    deleted = store.deleted_ticket_numbers(feature["id"])  # the Owner deleted these cards: do not bring them back
     for t in sorted(parsed, key=lambda x: x.seq):
         row = existing.get(t.seq)
-        if row is None:
+        if t.seq in deleted:
+            unchanged += 1
+        elif row is None:
             store.create_imported_ticket(feature["id"], t)
             created += 1
         elif store.update_imported_ticket(row, t):

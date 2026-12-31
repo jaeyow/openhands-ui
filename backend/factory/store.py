@@ -201,6 +201,10 @@ class Store:
         """Hide a ticket. It stays in the database so that its number is never given to another ticket."""
         self.db.execute("UPDATE tickets SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", (ticket_id,))
 
+    def deleted_ticket_numbers(self, feature_id: int) -> set[int]:
+        return {r["seq"] for r in self.db.query(
+            "SELECT seq FROM tickets WHERE feature_id=? AND deleted_at IS NOT NULL", (feature_id,))}
+
     def reorder_tickets(self, tickets_in_new_order: list[dict]) -> None:
         """Give these tickets their existing positions back in the new order, so every other ticket stays put."""
         slots = sorted(t["position"] for t in tickets_in_new_order)

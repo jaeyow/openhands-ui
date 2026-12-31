@@ -1,5 +1,6 @@
 """The Owner can change tickets that have not started: edit, delete, reorder (ticket 18)."""
 from tests.test_gate_review import events
+from tests.test_routing import SMALL
 from tests.test_runner import (
     approved_feature, live, live_settings, next_run, play_developer, product_url, push_remote, github, review,
     stages, verify, wait_for,
@@ -70,3 +71,27 @@ def test_a_reorder_must_list_exactly_the_todo_tickets(live, engine):
     for order in ([2], [2, 3, 3], [1, 2, 3], [2, 4], []):
         assert live.post(f"/api/features/{fid}/tickets/reorder", json={"order": order}).status_code == 409, order
     assert [t["seq"] for t in tickets(live, fid)] == [1, 2, 3]
+
+
+def test_an_imported_feature_with_every_ticket_deleted_cannot_be_started(settings, tmp_path):
+    from fastapi.testclient import TestClient
+    from factory.app import create_app
+    from tests.fake_engine import FakeEngine
+    root = tmp_path / "root"
+    (root / "tickets").mkdir(parents=True)
+    (root / "tickets" / "01-t.md").write_text("# 1: One\n\n**What to build:** Do it.\n\n**Blocked by:** None\n\n- [ ] works\n")
+    settings.import_root = str(root)
+    c = TestClient(create_app(settings, FakeEngine()))
+    fid = c.post("/api/import/tickets", json={"folder": "tickets"}).json()["feature_id"]
+    assert c.delete(f"/api/features/{fid}/tickets/1").status_code == 200
+    assert c.post(f"/api/features/{fid}/start").status_code == 409
+
+
+def test_a_ticket_cannot_be_added_once_the_whole_feature_check_has_started(live, engine):
+    fid = approved_feature(live, engine, SMALL)
+    play_developer(engine, next_run(engine, "developer"), "a.py")
+    review(engine)
+    verify(engine)
+    wait_for(lambda: live.get(f"/api/features/{fid}/tickets?system=true").json()[-1]["system"], "check started")
+    r = live.post(f"/api/features/{fid}/tickets", json={"title": "Late", "what_to_build": "x"})
+    assert r.status_code == 409 and "whole-feature check" in r.json()["detail"]

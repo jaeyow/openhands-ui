@@ -107,6 +107,8 @@ class Runner:
     async def _step(self, feature: dict) -> None:
         fid = feature["id"]
         tickets = self._store.list_tickets(fid, include_system=True)
+        if not tickets:  # every ticket was deleted: nothing to build
+            return
         current = next((t for t in tickets if t["stage"] != "completed"), None)
         if current is not None:
             current = self._account_time(feature, current)
@@ -182,8 +184,9 @@ class Runner:
             text = " ".join(f"{e.summary} {e.raw}" for e in events[-8:] if "error" in e.kind.lower())
         if not context_exceeded(text):
             return False
-        if self._store.count_events(feature["id"], "run.context_restarted", ticket["id"]) >= (
-                self._settings.max_context_restarts):
+        used = sum(1 for e in self._store.list_events(feature["id"], ("run.context_restarted",))
+                   if e["ticket_id"] == ticket["id"] and e["data"].get("role") == run["role"])
+        if used >= self._settings.max_context_restarts:
             return False
         self._store.update_agent_run(run["id"], usage=info.usage, status="context_exceeded", ended=True)
         self._event("run.context_restarted", "factory", feature, ticket, run=engine_id, role=run["role"],
@@ -779,6 +782,23 @@ class Runner:
         if ticket["stage"] != "todo":
             raise ValueError(f"Ticket {seq} has already started, so it can no longer be changed.")
         return ticket
+
+    async def add_ticket(self, feature_id: int, fields: dict) -> dict:
+        """One more ticket, built after the planned ones. Not while the whole-feature check is under way: it would
+        not cover the new ticket, and the check cannot be interrupted safely."""
+        async with self._lock:
+            feature = self._store.get_feature(feature_id)
+            if feature["step"] not in ("building", "imported") or feature["status"] == "abandoned":
+                raise ValueError("Tickets can be added while a feature is being built. For a finished "
+                                 "feature, send the pull request back instead.")
+            check = self._check_ticket(feature_id)
+            if check is not None and check["stage"] != "completed":
+                raise ValueError("The whole-feature check is under way, so it would not cover a new ticket. "
+                                 "Wait for it to finish, then send the pull request back with the new work.")
+            ticket = self._store.add_ticket(feature_id, **fields)
+            self._store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"]},
+                                  feature_id=feature_id, ticket_id=ticket["id"])
+            return ticket
 
     async def edit_ticket(self, feature_id: int, seq: int, changes: dict) -> dict:
         async with self._lock:  # a pass may be starting this ticket right now
