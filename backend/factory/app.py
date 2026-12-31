@@ -18,8 +18,8 @@ from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .runner import Runner
-from . import views
 from .notify import Notifier
+from . import product as product_mod, views
 from .github import GitHubClient, GitHubError, PullRequests
 from .store import Store
 from .tickets_plan import CLARITIES, KINDS, RISKS, SIZES, parse_ticket_set
@@ -42,6 +42,13 @@ class NewFeature(BaseModel):
 
 class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
+
+
+class CreateRepository(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    private: bool = True
+    description: str = Field(default="", max_length=300)
+    starter_files: dict[str, str] = Field(default_factory=dict)  # path -> text; empty = a README only
 
 
 class ImportRequest(BaseModel):
@@ -84,20 +91,25 @@ class ChatMessage(BaseModel):
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None,
-               github: PullRequests | None = None, notify_transport=None) -> FastAPI:
+               github: PullRequests | None = None, notify_transport=None,
+               repos: product_mod.Repositories | None = None) -> FastAPI:
     """Build the app. Tests pass a fake engine; production builds the real one from config."""
     settings = settings or load_settings()
     engine = engine or create_engine(
         settings.agent_server_url, settings.claude_code_oauth_token.get_secret_value()
     )
 
-    secrets = [settings.claude_code_oauth_token.get_secret_value(), settings.notify_token.get_secret_value(),
-               settings.notify_url]
+    secrets = [settings.claude_code_oauth_token.get_secret_value(), settings.github_token.get_secret_value(),
+               settings.notify_token.get_secret_value(), settings.notify_url]
     redactor = Redactor(secrets)
     store = Store(Database(settings.database_path), redactor)
     backup = Backup(store, settings, redactor)
     orchestrator = Orchestrator(store, engine, settings)
+    products = product_mod.ProductStore(store.db)
+    if (saved_product := products.get()):
+        product_mod.adopt(settings, saved_product)  # the Owner's choice, kept in the database, wins over config
     github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
+    repos = repos or product_mod.GitHubRepositories(settings.github_token.get_secret_value())
     runner = Runner(store, engine, settings, github)
     notifier = Notifier(store, settings, redactor, notify_transport)
 
@@ -673,6 +685,32 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
+
+    # --- the Product -------------------------------------------------------------------------------
+    @app.get("/api/product")
+    async def get_product():
+        return product_mod.view(settings, products.get())
+
+    @app.post("/api/product/repository", status_code=201)
+    async def create_product_repository(body: CreateRepository):
+        try:
+            name = product_mod.check_name(body.name)
+            files = product_mod.check_files(body.starter_files)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if any(f["status"] in ("active", "waiting_on_me", "paused") for f in store.list_features()):
+            raise HTTPException(409, "Features are in progress on the current Product. Finish or abandon them before "
+                                     "switching to a new repository.")
+        try:
+            made = await product_mod.create_product(repos, name, body.private, body.description, files)
+        except product_mod.RepoError as exc:
+            raise HTTPException({"no_permission": 403, "name_taken": 409, "no_token": 400}.get(exc.kind, 502), str(exc))
+        products.save(made["full_name"], made["default_branch"], made["clone_url"], made["private"])
+        product_mod.adopt(settings, products.get())
+        if isinstance(github, GitHubClient):
+            github.set_repo(settings.product_repo)
+        store.add_event("product.created", "owner", {"repo": made["full_name"], "private": made["private"]})
+        return product_mod.view(settings, products.get())
 
     # --- importing ticket files ---------------------------------------------------------------------
     @app.post("/api/import/tickets")

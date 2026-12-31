@@ -24,6 +24,10 @@ class GitHubClient:
         self._repo, self._token = repo, token
         self._client = client or httpx.AsyncClient(timeout=30)
 
+    def set_repo(self, repo: str) -> None:
+        """The Product changed (the Owner created a repository): later calls go to the new one."""
+        self._repo = repo
+
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}

@@ -255,6 +255,17 @@ MIGRATIONS = [
         UNIQUE (feature_id, need_key)
     );
     """,
+    # 18: the Product the Owner chose in the app (e.g. a repository the factory created); wins over config
+    """
+    CREATE TABLE product (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        repo TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        clone_url TEXT NOT NULL,
+        private INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
 ]
 
 

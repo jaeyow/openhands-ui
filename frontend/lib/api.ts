@@ -34,7 +34,8 @@ export type PrFeedback = {
   error: string | null;
 };
 export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
-export type Chat = { messages: ChatMessage[]; pending: boolean };
+export type Product = { repo: string; branch: string; source: "config" | "created"; private: boolean | null; can_create: boolean };
+export type Chat ={ messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
   if (!r.ok) {
@@ -64,6 +65,9 @@ export const api = {
     send("POST", `/api/features/${id}/tickets/reorder`, { order }).then((r) => json<Ticket[]>(r)),
   addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string; blocked_by: number[] }) =>
     post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
+  product: () => fetch("/api/product", { cache: "no-store" }).then((r) => json<Product>(r)),
+  createRepository: (name: string, isPrivate: boolean, description: string, starterFiles: Record<string, string>) =>
+    post("/api/product/repository", { name, private: isPrivate, description, starter_files: starterFiles }).then((r) => json<Product>(r)),
   importTickets: (folder: string, title: string) =>
     post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),
   startImported: (id: number) => post(`/api/features/${id}/start`).then((r) => json<Feature>(r)),

@@ -63,6 +63,7 @@ export default function FactoryShell({ children }: { children: React.ReactNode }
       <header className="topbar">
         <h1><Link href="/">Software Factory</Link></h1>
         <Link className="navlink" href="/import">Import</Link>
+        <Link className="navlink" href="/product">Repository</Link>
         {needsYou.length > 0 && (
           <Link
             className="needs-you"
