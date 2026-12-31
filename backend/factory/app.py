@@ -19,6 +19,7 @@ from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .runner import Runner
 from . import views
+from .notify import Notifier
 from .github import GitHubClient, GitHubError, PullRequests
 from .store import Store
 from .tickets_plan import CLARITIES, KINDS, RISKS, SIZES, parse_ticket_set
@@ -83,20 +84,22 @@ class ChatMessage(BaseModel):
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None,
-               github: PullRequests | None = None) -> FastAPI:
+               github: PullRequests | None = None, notify_transport=None) -> FastAPI:
     """Build the app. Tests pass a fake engine; production builds the real one from config."""
     settings = settings or load_settings()
     engine = engine or create_engine(
         settings.agent_server_url, settings.claude_code_oauth_token.get_secret_value()
     )
 
-    secrets = [settings.claude_code_oauth_token.get_secret_value()]
+    secrets = [settings.claude_code_oauth_token.get_secret_value(), settings.notify_token.get_secret_value(),
+               settings.notify_url]
     redactor = Redactor(secrets)
     store = Store(Database(settings.database_path), redactor)
     backup = Backup(store, settings, redactor)
     orchestrator = Orchestrator(store, engine, settings)
     github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
     runner = Runner(store, engine, settings, github)
+    notifier = Notifier(store, settings, redactor, notify_transport)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -115,7 +118,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
 
         async def work():
             while True:
-                for step in (orchestrator.sync, runner.tick, housekeeping_pass):
+                for step in (orchestrator.sync, runner.tick, notifier.tick, housekeeping_pass):
                     try:
                         await step()
                     except Exception:  # keep the worker alive; the next pass retries
