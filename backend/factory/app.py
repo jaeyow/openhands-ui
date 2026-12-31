@@ -80,6 +80,7 @@ class TicketEdit(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     what_to_build: str | None = Field(default=None, min_length=1, max_length=8000)
     acceptance: list[str] | None = Field(default=None, max_length=30)
+    blocked_by: list[int] | None = Field(default=None, max_length=30)
 
 
 class TicketOrder(BaseModel):
@@ -447,6 +448,11 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             changes["body"] = body.what_to_build.strip()
         if body.acceptance is not None:
             changes["acceptance"] = [c.strip() for c in body.acceptance if c.strip()]
+        if body.blocked_by is not None:
+            known = {t["seq"] for t in store.list_tickets(feature_id)} - {seq}
+            if not set(body.blocked_by) <= known:
+                raise HTTPException(422, f"blocked_by must be other existing tickets: {sorted(known)}.")
+            changes["blocked_by"] = sorted(set(body.blocked_by))
         return await _change_ticket(feature_id, runner.edit_ticket(feature_id, seq, changes))
 
     @app.post("/api/features/{feature_id}/tickets/reorder")

@@ -4,13 +4,14 @@ import { useState } from "react";
 import { api, Ticket } from "@/lib/api";
 
 /** Edit, delete and move buttons for a ticket that has not started. `todo` is every To do ticket in board order. */
-export default function TodoCardActions({ featureId, ticket, todo, onChange }: {
+export default function TodoTicketActions({ featureId, ticket, todo, onChange }: {
   featureId: number; ticket: Ticket; todo: Ticket[]; onChange: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(ticket.title);
   const [what, setWhat] = useState(ticket.body);
   const [criteria, setCriteria] = useState(ticket.acceptance.join("\n"));
+  const [blockedBy, setBlockedBy] = useState(ticket.blocked_by.join(", "));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -42,6 +43,7 @@ export default function TodoCardActions({ featureId, ticket, todo, onChange }: {
         run(async () => {
           await api.editTicket(featureId, ticket.seq, {
             title, what_to_build: what, acceptance: criteria.split("\n").map((c) => c.trim()).filter(Boolean),
+            blocked_by: blockedBy.split(/[\s,]+/).filter(Boolean).map(Number),
           });
           setEditing(false);
         });
@@ -50,6 +52,9 @@ export default function TodoCardActions({ featureId, ticket, todo, onChange }: {
         <label>What to build <textarea value={what} onChange={(e) => setWhat(e.target.value)} required rows={4} /></label>
         <label>Acceptance criteria (one per line)
           <textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={3} />
+        </label>
+        <label>Waits for tickets (numbers)
+          <input value={blockedBy} onChange={(e) => setBlockedBy(e.target.value)} inputMode="numeric" />
         </label>
         <div className="controls">
           <button type="submit" disabled={busy || !title.trim() || !what.trim()}>Save</button>
@@ -60,7 +65,7 @@ export default function TodoCardActions({ featureId, ticket, todo, onChange }: {
     );
   }
   return (
-    <div className="controls card-actions">
+    <div className="controls ticket-actions">
       <button className="secondary" disabled={busy || index <= 0} aria-label={`Move ticket ${ticket.seq} up`} onClick={() => move(-1)}>↑</button>
       <button className="secondary" disabled={busy || index < 0 || index >= todo.length - 1} aria-label={`Move ticket ${ticket.seq} down`} onClick={() => move(1)}>↓</button>
       <button className="secondary" disabled={busy} onClick={() => setEditing(true)}>Edit</button>

@@ -178,7 +178,8 @@ class Store:
     def update_ticket(self, ticket_id: int, fields: dict) -> dict:
         """Change the Owner-editable fields of a ticket: title, body, acceptance."""
         cols = {"title": lambda v: self._redactor.redact(v), "body": lambda v: self._redactor.redact(v),
-                "acceptance": lambda v: self._redactor.redact(json.dumps(v))}
+                "acceptance": lambda v: self._redactor.redact(json.dumps(v)),
+                "blocked_by": lambda v: json.dumps(v)}
         sets = ", ".join(f"{c}=?" for c in fields if c in cols)
         if sets:
             self.db.execute(f"UPDATE tickets SET {sets}, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",

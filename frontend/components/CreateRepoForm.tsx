@@ -43,17 +43,17 @@ export default function CreateRepoForm() {
       {product && !product.can_create && (
         <p className="banner wait" role="status">No GitHub token is configured, so a repository cannot be created.</p>
       )}
-      <label htmlFor="repo-name">Repository name</label>
+      <label htmlFor="repo-name">Product name</label>
       <input id="repo-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="my-new-product" />
       <label htmlFor="repo-desc">Description (optional)</label>
       <input id="repo-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
       <label htmlFor="repo-readme">README text (optional; a short one is written if empty)</label>
       <textarea id="repo-readme" rows={4} value={readme} onChange={(e) => setReadme(e.target.value)} />
       <label>
-        <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} /> Private repository
+        <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} /> Private (GitHub repository)
       </label>
       <button type="button" disabled={busy || !name.trim() || product?.can_create === false} onClick={create}>
-        Create the repository
+        Create the Product
       </button>
       {error && <p className="error-line" role="alert">{error}</p>}
       {created && <p className="banner done" role="status">Created {created}. It is now the Product.</p>}

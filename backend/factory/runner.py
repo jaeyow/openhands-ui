@@ -111,7 +111,10 @@ class Runner:
     async def _step(self, feature: dict) -> None:
         fid = feature["id"]
         tickets = self._store.list_tickets(fid, include_system=True)
-        if not tickets:  # every ticket was deleted: nothing to build
+        if not tickets:  # every ticket was deleted: say so instead of sitting silent
+            message = "This feature has no tickets left. Add a ticket to carry on, or abandon the feature."
+            self._stop(fid, None, message, attention={"kind": "blocked", "ticket": None, "message": message,
+                                                      "options": ["abandon"]})
             return
         chosen = self._tickets_to_advance(tickets)
         if chosen is _BLOCKED:
@@ -130,11 +133,24 @@ class Runner:
             hit = self._caps_hit(feature, current)
             if hit:
                 await self._cap_stop(feature, current, hit)
+                await self._hold_others(fid, current["id"])
                 return
             await self._advance(feature, current)
             now = self._store.get_feature(fid)
             if now["step"] != "building" or now["status"] != "active":  # a ticket stopped the feature
+                await self._hold_others(fid, current["id"])
                 return
+
+    async def _hold_others(self, feature_id: int, except_ticket_id: int) -> None:
+        """The feature has stopped: halt the agents of the tickets running alongside, so nothing keeps spending
+        money unsupervised. Once the feature is active again they are nudged back to work like any paused run."""
+        for t in self._running_tickets(feature_id):
+            run = self._store.open_run(t["id"]) if t["id"] != except_ticket_id else None
+            if run:
+                try:
+                    await self._engine.interrupt(run["engine_run_id"])
+                except EngineError:
+                    pass
 
     async def _advance(self, feature: dict, current: dict) -> None:
         if current["stage"] == "todo":
@@ -166,12 +182,23 @@ class Runner:
 
     def _stop_blocked(self, fid: int, tickets: list[dict]) -> None:
         done = {t["seq"] for t in tickets if not t.get("system") and t["stage"] == "completed"}
-        waiting = [f"ticket {t['seq']} is waiting for ticket{'s' if len(t['blocked_by']) > 1 else ''} "
-                   f"{', '.join(map(str, t['blocked_by']))}"
-                   for t in tickets if not t.get("system") and t["stage"] == "todo"
-                   and any(b not in done for b in t["blocked_by"])]
-        self._stop(fid, None, "No ticket can start: " + "; ".join(waiting) + ". "
-                   "Remove or reorder the blockers, or abandon the feature.")
+        known = {t["seq"] for t in tickets if not t.get("system")}
+        unmet = lambda t: [b for b in t["blocked_by"] if b in known and b not in done]
+        waiting = [f"ticket {t['seq']} is waiting for ticket{'s' if len(unmet(t)) > 1 else ''} "
+                   f"{', '.join(map(str, unmet(t)))}"
+                   for t in tickets if not t.get("system") and t["stage"] == "todo" and unmet(t)]
+        message = ("No ticket can start: " + "; ".join(waiting) + ". "
+                   "Change a ticket's blockers, or delete a ticket, and the feature carries on; or abandon it.")
+        self._stop(fid, None, message, attention={"kind": "blocked", "ticket": None, "message": message,
+                                                  "options": ["abandon"]})
+
+    def _unblock(self, feature_id: int) -> None:
+        """The Owner changed tickets while the feature was stopped for lack of a ticket that can start: carry on."""
+        feature = self._store.get_feature(feature_id)
+        if (feature["attention"] or {}).get("kind") == "blocked":
+            self._store.set_attention(feature_id, None)
+            self._store.set_step(feature_id, "building", "active")
+            self._store.mark_tick(feature_id, self.clock().isoformat())
 
     def _start_feature_check(self, feature: dict) -> None:
         """All tickets are done: add the final system ticket that verifies the whole feature against the Spec."""
@@ -401,20 +428,26 @@ class Runner:
                     run=run_id, agent_run=agent_run)
         await self._engine.start_run(Profile(old["profile"]), old["workspace"], prompt, run_id=run_id)
 
+    @staticmethod
+    def _write_plain(path: str, text: str, append: bool = False) -> None:
+        """Write a file inside an agent-writable clone without following a symlink the agent may have planted."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.islink(path):
+            os.unlink(path)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_APPEND if append else os.O_TRUNC)
+        with os.fdopen(os.open(path, flags, 0o644), "w") as f:
+            f.write(text)
+
     def _without_spec(self, feature: dict, ticket: dict, old: dict) -> str:
         """The old prompt with the whole spec swapped for a pointer to a copy in the workspace: a run that already
         ran out of context must not start by reading it all again. The copy is kept out of git."""
         spec = self._store.approved_spec(feature["id"])
         if not spec or spec["markdown"] not in old["prompt"]:
             return old["prompt"]
-        with open(os.path.join(old["workspace"], SPEC_FILE), "w") as f:
-            f.write(spec["markdown"])
+        self._write_plain(os.path.join(old["workspace"], SPEC_FILE), spec["markdown"])  # the agent owns this folder
         exclude = os.path.join(old["workspace"], ".git", "info", "exclude")
-        os.makedirs(os.path.dirname(exclude), exist_ok=True)
-        with open(exclude, "a+") as f:
-            f.seek(0)
-            if SPEC_FILE not in f.read():
-                f.write(f"\n{SPEC_FILE}\n")
+        if SPEC_FILE not in (open(exclude).read() if os.path.isfile(exclude) and not os.path.islink(exclude) else ""):
+            self._write_plain(exclude, f"\n{SPEC_FILE}\n", append=True)
         return old["prompt"].replace(
             spec["markdown"], f"The full approved spec is in the file `{SPEC_FILE}` in the current directory. "
                               "Read it only if you need it. Do not commit it.", 1)
@@ -869,6 +902,7 @@ class Runner:
                 raise ValueError("The whole-feature check is under way, so it would not cover a new ticket. "
                                  "Wait for it to finish, then send the pull request back with the new work.")
             ticket = self._store.add_ticket(feature_id, **fields)
+            self._unblock(feature_id)
             self._store.add_event("ticket.added", "owner", {"seq": ticket["seq"], "title": ticket["title"]},
                                   feature_id=feature_id, ticket_id=ticket["id"])
             return ticket
@@ -877,6 +911,7 @@ class Runner:
         async with self._lock:  # a pass may be starting this ticket right now
             ticket = self._changeable_ticket(feature_id, seq)
             updated = self._store.update_ticket(ticket["id"], changes)
+            self._unblock(feature_id)
             self._store.add_event("ticket.edited", "owner", {"seq": seq, "fields": sorted(changes)},
                                   feature_id=feature_id, ticket_id=ticket["id"])
             return updated
@@ -885,6 +920,7 @@ class Runner:
         async with self._lock:
             ticket = self._changeable_ticket(feature_id, seq)
             self._store.delete_ticket(ticket["id"])
+            self._unblock(feature_id)
             self._store.add_event("ticket.deleted", "owner", {"seq": seq, "title": ticket["title"]},
                                   feature_id=feature_id, ticket_id=ticket["id"])
 
@@ -899,6 +935,7 @@ class Runner:
                 raise ValueError("List every ticket that has not started, once each: "
                                  f"{', '.join(map(str, sorted(todo))) or 'there are none'}.")
             self._store.reorder_tickets([todo[seq] for seq in order])
+            self._unblock(feature_id)
             self._store.add_event("tickets.reordered", "owner", {"order": order}, feature_id=feature_id)
 
     # --- stopping and retrying -----------------------------------------------------------
@@ -922,7 +959,12 @@ class Runner:
         workspace = self._ticket_dir(feature_id, seq)
         if not ticket.get("system") and os.path.isdir(workspace):  # never delete the feature repository
             await asyncio.to_thread(shutil.rmtree, workspace)
-        await self._release_previews(feature_id)
+        own = self._store.active_preview(ticket["id"])  # other tickets may be verifying: leave their previews up
+        if own:
+            try:
+                await self._stop_preview({"id": feature_id}, ticket, own)
+            except EngineError:
+                pass
         self._store.clear_proofs(ticket["id"])
         for run in self._store.ticket_runs(ticket["id"]):
             if run["status"] == "running":
@@ -1090,6 +1132,7 @@ class Runner:
         self._stop(feature_id, ticket, "You cancelled this ticket.", attention={
             "kind": "cancelled", "ticket": seq, "message": f"You cancelled ticket {seq}. Retry it or abandon the feature.",
             "options": ["retry", "abandon"]})
+        await self._hold_others(feature_id, ticket["id"])
         self._store.set_pause(feature_id, None)
 
     async def _halt(self, feature: dict, ticket: dict, run_status: str) -> None:

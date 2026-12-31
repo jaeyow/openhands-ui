@@ -50,7 +50,8 @@ def test_starter_files_are_the_initial_commit(app_client, repos):
     assert open(repos.repos["owner/shop"]["path"] + "/README.md").read() == "# My shop\n"
 
 
-@pytest.mark.parametrize("path", ["../escape.txt", "/abs.txt", ".git/config", "a/../../b", "a//b"])
+@pytest.mark.parametrize("path", ["../escape.txt", "/abs.txt", ".git/config", "a/../../b", "a//b", "a?b.txt", "a#b.txt",
+                                  "a%2e%2e/b", "has space.txt", "x\nnewline"])
 def test_starter_files_cannot_escape_the_repository(app_client, repos, path):
     r = app_client.post("/api/product/repository", json={"name": "shop", "starter_files": {path: "x"}})
     assert r.status_code == 400 and repos.calls == []

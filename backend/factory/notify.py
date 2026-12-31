@@ -35,7 +35,10 @@ class Notifier:
         if step == "tickets_review" and (ts := store.latest_ticket_set(fid)):
             return "tickets", f"tickets:{ts['id']}", f"/features/{fid}/tickets", "A Ticket set is waiting for your review."
         if step == "pr_review" and (pr := store.get_pr(fid)):
-            rounds = store.db.one("SELECT COUNT(*) AS n FROM approvals WHERE feature_id=? AND kind='pull_request'", (fid,))["n"]
+            # a new need each time the pull request is sent back, or refreshed after more work was built
+            rounds = store.db.one("SELECT (SELECT COUNT(*) FROM approvals WHERE feature_id=? AND kind='pull_request')"
+                                  " + (SELECT COUNT(*) FROM events WHERE feature_id=? AND kind IN ('pr.opened','pr.updated')) AS n",
+                                  (fid, fid))["n"]
             return "pr", f"pr:{pr['id']}:{rounds}", f"/features/{fid}/pr", f"Pull request #{pr['number']} is ready for your review."
         attention = feature.get("attention")
         if attention:

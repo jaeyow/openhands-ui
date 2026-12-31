@@ -35,7 +35,7 @@ export type PrFeedback = {
 };
 export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
 export type Product = { repo: string; branch: string; source: "config" | "created"; private: boolean | null; can_create: boolean };
-export type Chat ={ messages: ChatMessage[]; pending: boolean };
+export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
   if (!r.ok) {
@@ -58,7 +58,7 @@ const send = (method: string, url: string, body?: unknown) =>
   fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
-  editTicket: (id: number, seq: number, t: { title: string; what_to_build: string; acceptance: string[] }) =>
+  editTicket: (id: number, seq: number, t: { title: string; what_to_build: string; acceptance: string[]; blocked_by: number[] }) =>
     send("PUT", `/api/features/${id}/tickets/${seq}`, t).then((r) => json<Ticket>(r)),
   deleteTicket: (id: number, seq: number) => send("DELETE", `/api/features/${id}/tickets/${seq}`).then((r) => json<Feature>(r)),
   reorderTickets: (id: number, order: number[]) =>

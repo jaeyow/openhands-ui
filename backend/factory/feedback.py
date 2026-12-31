@@ -68,21 +68,24 @@ def comments_view(comments: list[dict], redact) -> list[dict]:
 
 
 def ticket_from_check(c: dict, redact) -> dict:
+    """Names and output come from outside, so they appear only inside the quoted block, never in the title,
+    the instructions or the acceptance criteria."""
     name = _clean(c["name"], redact)[:120]
     output = _tail(_output(c, redact), OUTPUT_TAIL)
-    return {"title": f"Fix failing CI check: {name}",
-            "body": (f'The CI check "{name}" ended with "{c.get("conclusion")}" on the pull request. Find out why and '
-                     f"fix it.\n\n{_WARNING}\n\n{_quoted(output)}"),
-            "acceptance": [f'The CI check "{name}" passes on the pull request.']}
+    return {"title": "Fix a failing CI check",
+            "body": (f'A CI check ended with "{c.get("conclusion")}" on the pull request. Find out why and fix it. '
+                     f"Its name and output are quoted below.\n\n{_WARNING}\n\n{_quoted(f'Check: {name}' + chr(10) + output)}"),
+            "acceptance": ["The CI check named in the quoted text passes on the pull request."]}
 
 
 def ticket_from_comment(c: dict, redact) -> dict:
     who = _clean(c["author"], redact)[:80]
-    where = f" on {_clean(c['path'], redact)[:200]}" if c.get("path") else ""
+    where = f"\nFile: {_clean(c['path'], redact)[:200]}" if c.get("path") else ""
     body = _head(_clean(c["body"], redact), COMMENT_LIMIT)
-    return {"title": f"Address {who}'s review comment{where}"[:200],
-            "body": f"A reviewer left a comment{where} on the pull request. Address it.\n\n{_WARNING}\n\n{_quoted(body)}",
-            "acceptance": [f"The point raised by {who}'s comment is addressed in the code, or the code already "
+    return {"title": "Address a review comment",
+            "body": ("A reviewer left a comment on the pull request. Address it. The author, file and text are quoted "
+                     f"below.\n\n{_WARNING}\n\n{_quoted(f'From: {who}{where}' + chr(10) + chr(10) + body)}"),
+            "acceptance": ["The point raised by the quoted comment is addressed in the code, or the code already "
                            "satisfies it."]}
 
 

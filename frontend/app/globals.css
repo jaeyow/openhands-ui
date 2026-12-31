@@ -174,4 +174,4 @@ th { background: #eef1f6; white-space: nowrap; }
 .add-ticket { display: grid; gap: 10px; margin: 0 0 12px; max-width: 640px; }
 .add-ticket label { display: grid; gap: 4px; font-weight: 600; }
 .add-ticket input, .add-ticket textarea, .add-ticket select { font: inherit; padding: 8px 10px; border: 1px solid #c8cfd9; border-radius: 10px; }
-.card-actions { margin: 8px 0 0; gap: 6px; } .card-actions button { min-height: 36px; padding: 0 10px; }
+.ticket-actions { margin: 8px 0 0; gap: 6px; } .ticket-actions button { min-height: 36px; padding: 0 10px; }

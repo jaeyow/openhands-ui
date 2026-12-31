@@ -94,3 +94,18 @@ def test_a_ticket_that_overflowed_twice_on_the_small_model_moves_to_claude_code(
     review(engine)
     verify(engine)
     wait_for(lambda: stages(live, fid) == ["completed"], "completed")
+
+
+def test_a_planted_symlink_cannot_redirect_the_spec_copy_outside_the_workspace(live, engine, tmp_path):
+    import os
+    from tests.test_context_and_add_ticket import OVERFLOW
+    from tests.test_routing import SMALL
+    from tests.test_runner import approved_feature, next_run
+    approved_feature(live, engine, SMALL)
+    d1 = next_run(engine, "developer")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me")
+    os.symlink(victim, os.path.join(engine.runs[d1]["workspace"], "FEATURE_SPEC.md"))
+    engine.fail(d1, OVERFLOW)
+    next_run(engine, "developer", [d1])
+    assert victim.read_text() == "keep me"

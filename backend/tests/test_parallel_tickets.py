@@ -103,3 +103,30 @@ def test_pause_pauses_every_running_ticket(live, engine):
     assert live.post(f"/api/features/{fid}/pause").status_code == 200
     paused = {c[1] for c in engine.calls if c[0] == "pause"}
     assert {d1, d2} <= paused
+
+
+def test_stopping_one_ticket_holds_the_other_running_agents(live, engine):
+    allow(live, 2)
+    fid = approved_feature(live, engine, TWO)
+    d1 = next_run(engine, "developer")
+    d2 = next_run(engine, "developer", [d1])
+    assert live.post(f"/api/features/{fid}/tickets/1/cancel").status_code == 200
+    assert ("interrupt", d2) in engine.calls                              # nothing is left spending money unsupervised
+
+
+def test_retrying_one_ticket_leaves_the_previews_of_the_others_running(live, engine):
+    allow(live, 2)
+    fid = approved_feature(live, engine, TWO)
+    d1 = next_run(engine, "developer")
+    d2 = next_run(engine, "developer", [d1])
+    write_and_finish(engine, d1, "a.txt", "a")
+    write_and_finish(engine, d2, "b.txt", "b")
+    r1 = review(engine)
+    review(engine, already=[r1])
+    running = lambda: sum(1 for b in engine.background.values() if b["running"])
+    wait_for(lambda: running() == 2, "both previews up")
+    stops = lambda: [c for c in engine.calls if c[0] == "stop_background"]
+    assert live.post(f"/api/features/{fid}/tickets/1/cancel").status_code == 200
+    assert len(stops()) == 1                                                # only ticket 1's own preview
+    assert live.post(f"/api/features/{fid}/tickets/1/retry").status_code == 200
+    assert len(stops()) == 1                                                # the retry did not tear down ticket 2's

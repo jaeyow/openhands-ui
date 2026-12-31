@@ -90,12 +90,17 @@ def check_name(name: str) -> str:
     return name
 
 
+# letters, digits and . _ - only (plus / between folders): nothing that means something in a URL or a shell
+_SAFE_PATH = re.compile(r"[A-Za-z0-9._/-]+")
+
+
 def check_files(files: dict[str, str]) -> dict[str, str]:
     if len(files) > MAX_FILES:
         raise ValueError(f"At most {MAX_FILES} starter files.")
     for path, content in files.items():
         parts = path.split("/")
-        if (not path or path.startswith("/") or "\\" in path or any(p in ("", ".", "..") or p.lower() == ".git" for p in parts)):
+        if (not path or path.startswith("/") or not _SAFE_PATH.fullmatch(path)
+                or any(p in ("", ".", "..") or p.lower() == ".git" for p in parts)):
             raise ValueError(f"'{path}' is not a usable file path (relative, no '..', not inside .git).")
         if len(content.encode()) > MAX_FILE_BYTES:
             raise ValueError(f"'{path}' is larger than {MAX_FILE_BYTES // 1000} KB.")

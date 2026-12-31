@@ -187,3 +187,20 @@ def test_messages_are_redacted_and_the_token_goes_in_a_header(notify_settings, e
     assert "ghp_abcdefghij" not in req.content.decode() and "[REDACTED]" in req.content.decode()
     assert req.headers["authorization"] == "Bearer tk_supersecrettoken123"
     assert "tk_supersecrettoken123" not in req.content.decode()
+
+
+def test_a_pull_request_that_returns_to_review_after_github_feedback_is_announced_again(notify_settings, engine, github, receiver):
+    from tests.test_github_feedback import check
+    from tests.test_runner import next_run, review, runs_of, verify
+    with running(notify_settings, engine, github, receiver) as c:
+        fid = build_all(c, engine)
+        wait_for(lambda: sum("Pull request" in t for t in titles(receiver)) == 1, "the first message")
+        github.checks = [check(11, "unit-tests", "failure", summary="boom")]
+        assert c.post(f"/api/features/{fid}/pr/feedback-ticket", json={"item": "check-11"}).status_code == 201
+        dev = next_run(engine, "developer", list(runs_of(engine, "developer"))[:2])
+        play_developer(engine, dev, "fix.py", "fix ci")
+        review(engine, already=list(runs_of(engine, "reviewer")))
+        verify(engine, already=list(runs_of(engine, "verifier")))
+        wait_for(lambda: c.get(f"/api/features/{fid}/tickets").json()[2]["stage"] == "completed", "ticket 3")
+        verify(engine, already=list(runs_of(engine, "verifier")))
+        wait_for(lambda: sum("Pull request" in t for t in titles(receiver)) == 2, "the second message")

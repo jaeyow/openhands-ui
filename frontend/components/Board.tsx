@@ -6,7 +6,7 @@ import { api, Ticket } from "@/lib/api";
 import AddTicket from "./AddTicket";
 import AttentionPanel from "./AttentionPanel";
 import BackupBanner from "./BackupBanner";
-import TodoCardActions from "./TodoCardActions";
+import TodoTicketActions from "./TodoTicketActions";
 import ControlBar from "./ControlBar";
 import { useFactory } from "./FactoryShell";
 
@@ -114,7 +114,7 @@ export default function Board() {
                   {t.blocked_by.length > 0 && <span className="tag">after {t.blocked_by.join(", ")}</span>}
                 </span>
                 {changeable && t.stage === "todo" && !t.system && selected && (
-                  <TodoCardActions key={`${t.id}-${t.title}-${t.body}`} featureId={selected.id} ticket={t} todo={todo}
+                  <TodoTicketActions key={`${t.id}-${t.title}-${t.body}`} featureId={selected.id} ticket={t} todo={todo}
                     onChange={() => setReload((n) => n + 1)} />
                 )}
               </article>

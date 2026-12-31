@@ -61,3 +61,23 @@ def test_a_new_ticket_can_name_the_tickets_it_waits_for(live, engine):
     assert ok.status_code == 201 and ok.json()["blocked_by"] == [3]
     bad = live.post(f"/api/features/{fid}/tickets", json={"title": "Bad", "what_to_build": "x", "blocked_by": [42]})
     assert bad.status_code == 422
+
+
+def test_a_blocked_stop_can_be_fixed_by_editing_the_blockers(live_settings, tmp_path):
+    root = tmp_path / "root"
+    (root / "tickets").mkdir(parents=True)
+    for n, other in ((1, 2), (2, 1)):
+        (root / "tickets" / f"0{n}-t.md").write_text(
+            f"# {n}: Ticket {n}\n\n**What to build:** Do {n}.\n\n**Blocked by:** {other}\n\n- [ ] works\n")
+    live_settings.import_root = str(root)
+    engine = FakeEngine()
+    with TestClient(create_app(live_settings, engine)) as c:
+        fid = c.post("/api/import/tickets", json={"folder": "tickets"}).json()["feature_id"]
+        c.post(f"/api/features/{fid}/start")
+        wait_for(lambda: c.get(f"/api/features/{fid}").json()["status"] == "waiting_on_me", "stopped")
+        assert c.put(f"/api/features/{fid}/tickets/1", json={"blocked_by": [1]}).status_code == 422   # not itself
+        assert c.put(f"/api/features/{fid}/tickets/1", json={"blocked_by": [99]}).status_code == 422
+        assert c.put(f"/api/features/{fid}/tickets/1", json={"blocked_by": []}).status_code == 200
+        wait_for(lambda: c.get(f"/api/features/{fid}").json()["status"] == "active", "building again")
+        wait_for(lambda: any(r["prompt"].startswith("You are the Developer") for r in engine.runs.values()),
+                 "a developer starts")
