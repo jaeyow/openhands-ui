@@ -22,6 +22,7 @@ from .routing import route_ticket
 from .store import Store
 
 EXCERPT = 3000
+_BLOCKED = object()  # `_next_ticket`: tickets are left, but every one of them is waiting on another
 
 
 def _branch(feature_id: int) -> str:
@@ -109,7 +110,10 @@ class Runner:
         tickets = self._store.list_tickets(fid, include_system=True)
         if not tickets:  # every ticket was deleted: nothing to build
             return
-        current = next((t for t in tickets if t["stage"] != "completed"), None)
+        current = self._next_ticket(tickets)
+        if current is _BLOCKED:
+            self._stop_blocked(fid, tickets)
+            return
         if current is not None:
             current = self._account_time(feature, current)
             hit = self._caps_hit(feature, current)
@@ -130,6 +134,29 @@ class Runner:
             await self._check_reviewer(feature, current)
         elif current["stage"] == "verifying":
             await self._check_verifier(feature, current)
+
+    def _next_ticket(self, tickets: list[dict]):
+        """The ticket to work on now: one already under way, else the first To do ticket whose blockers are all
+        completed. Deleted tickets block nothing. The whole-feature check comes only after every real ticket.
+        Returns `_BLOCKED` when tickets are left but none of them can start."""
+        real = [t for t in tickets if not t.get("system")]
+        unfinished = [t for t in real if t["stage"] != "completed"]
+        if not unfinished:
+            return next((t for t in tickets if t["stage"] != "completed"), None)
+        done = {t["seq"] for t in real if t["stage"] == "completed"}
+        for t in unfinished:
+            if t["stage"] != "todo" or all(b in done or b not in {r["seq"] for r in real} for b in t["blocked_by"]):
+                return t
+        return _BLOCKED
+
+    def _stop_blocked(self, fid: int, tickets: list[dict]) -> None:
+        done = {t["seq"] for t in tickets if not t.get("system") and t["stage"] == "completed"}
+        waiting = [f"ticket {t['seq']} is waiting for ticket{'s' if len(t['blocked_by']) > 1 else ''} "
+                   f"{', '.join(map(str, t['blocked_by']))}"
+                   for t in tickets if not t.get("system") and t["stage"] == "todo"
+                   and any(b not in done for b in t["blocked_by"])]
+        self._stop(fid, None, "No ticket can start: " + "; ".join(waiting) + ". "
+                   "Remove or reorder the blockers, or abandon the feature.")
 
     def _start_feature_check(self, feature: dict) -> None:
         """All tickets are done: add the final system ticket that verifies the whole feature against the Spec."""

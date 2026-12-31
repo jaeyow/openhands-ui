@@ -57,7 +57,7 @@ export const api = {
   deleteTicket: (id: number, seq: number) => send("DELETE", `/api/features/${id}/tickets/${seq}`).then((r) => json<Feature>(r)),
   reorderTickets: (id: number, order: number[]) =>
     send("POST", `/api/features/${id}/tickets/reorder`, { order }).then((r) => json<Ticket[]>(r)),
-  addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string }) =>
+  addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string; blocked_by: number[] }) =>
     post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
   importTickets: (folder: string, title: string) =>
     post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),

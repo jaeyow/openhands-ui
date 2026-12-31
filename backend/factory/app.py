@@ -61,6 +61,7 @@ class NewTicket(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     what_to_build: str = Field(min_length=1, max_length=8000)
     acceptance: list[str] = Field(default_factory=list, max_length=30)
+    blocked_by: list[int] = Field(default_factory=list, max_length=30)
     kind: str = "code"
     risk: str = "none"
     size: str = "medium"
@@ -401,8 +402,12 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
                                      (body.size, SIZES, "size"), (body.clarity, CLARITIES, "clarity")):
             if value not in allowed:
                 raise HTTPException(422, f"{name} must be one of {', '.join(allowed)}.")
+        known = {t["seq"] for t in store.list_tickets(feature_id)}
+        if not set(body.blocked_by) <= known:
+            raise HTTPException(422, f"blocked_by must be existing tickets: {sorted(known)}.")
         fields = dict(title=" ".join(body.title.split()), body=body.what_to_build.strip(),
-                      acceptance=[c.strip() for c in body.acceptance if c.strip()], blocked_by=[],
+                      acceptance=[c.strip() for c in body.acceptance if c.strip()],
+                      blocked_by=sorted(set(body.blocked_by)),
                       kind=body.kind, risk=body.risk, size=body.size, clarity=body.clarity)
         try:
             return await runner.add_ticket(feature_id, fields)

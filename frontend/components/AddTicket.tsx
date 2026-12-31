@@ -11,6 +11,7 @@ export default function AddTicket({ feature }: { feature: Feature }) {
   const [what, setWhat] = useState("");
   const [criteria, setCriteria] = useState("");
   const [kind, setKind] = useState("code");
+  const [blockedBy, setBlockedBy] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -23,9 +24,10 @@ export default function AddTicket({ feature }: { feature: Feature }) {
     try {
       await api.addTicket(feature.id, {
         title, what_to_build: what, kind,
+        blocked_by: blockedBy.split(/[\s,]+/).filter(Boolean).map(Number),
         acceptance: criteria.split("\n").map((c) => c.trim()).filter(Boolean),
       });
-      setTitle(""); setWhat(""); setCriteria(""); setKind("code"); setOpen(false);
+      setTitle(""); setWhat(""); setCriteria(""); setKind("code"); setBlockedBy(""); setOpen(false);
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -48,6 +50,9 @@ export default function AddTicket({ feature }: { feature: Feature }) {
       <label>What to build <textarea value={what} onChange={(e) => setWhat(e.target.value)} required rows={4} /></label>
       <label>Acceptance criteria (one per line)
         <textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={3} />
+      </label>
+      <label>Waits for tickets (numbers, optional)
+        <input value={blockedBy} onChange={(e) => setBlockedBy(e.target.value)} placeholder="e.g. 2, 3" inputMode="numeric" />
       </label>
       <label>Kind
         <select value={kind} onChange={(e) => setKind(e.target.value)}>

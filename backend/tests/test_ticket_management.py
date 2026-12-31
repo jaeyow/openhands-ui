@@ -52,8 +52,35 @@ def test_a_started_ticket_cannot_be_deleted(live, engine):
     assert len(tickets(live, fid)) == 3
 
 
+INDEPENDENT = """### Ticket 1: One
+Blocked by: none
+Kind: code
+Risk: none
+What to build: First.
+Acceptance criteria:
+- works
+
+### Ticket 2: Two
+Blocked by: none
+Kind: code
+Risk: none
+What to build: Second.
+Acceptance criteria:
+- works
+
+### Ticket 3: Write the docs
+Blocked by: none
+Kind: writing
+Risk: none
+What to build: Third.
+Acceptance criteria:
+- works
+"""
+
+
 def test_todo_tickets_can_be_reordered_and_the_runner_follows_the_new_order(live, engine):
-    fid = started_feature(live, engine)
+    fid = approved_feature(live, engine, INDEPENDENT)
+    next_run(engine, "developer")
     r = live.post(f"/api/features/{fid}/tickets/reorder", json={"order": [3, 2]})
     assert r.status_code == 200
     assert [t["seq"] for t in tickets(live, fid)] == [1, 3, 2]            # the started ticket stays first
