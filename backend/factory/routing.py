@@ -16,7 +16,21 @@ class Route:
     reason: str
 
 
-def route_ticket(ticket: dict) -> Route:
+def prompt_tokens(prompt: str) -> int:
+    """A rough size: about four characters to a token."""
+    return -(-len(prompt) // 4)
+
+
+def route_ticket(ticket: dict, prompt_size: int = 0, budget: int = 0) -> Route:
+    """The labels decide, except that the small model never gets a prompt bigger than its budget (0 = no limit)."""
+    r = _route_by_labels(ticket)
+    if r.profile is Profile.OMP and budget and prompt_size > budget:
+        return Route(Profile.CLAUDE_CODE, f"Claude Code: the prompt (about {prompt_size} tokens) is over the small "
+                                          f"model's budget of {budget} tokens")
+    return r
+
+
+def _route_by_labels(ticket: dict) -> Route:
     risk, kind = ticket.get("risk", "none"), ticket.get("kind", "code")
     size, clarity = ticket.get("size", "medium"), ticket.get("clarity", "unclear")
     if risk != "none":

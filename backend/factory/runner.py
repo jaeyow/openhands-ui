@@ -18,7 +18,7 @@ from .config import Settings
 from .engine import Engine, EngineError, EngineNotFound, Profile, RunInfo, RunStatus, agent_replied
 from .github import GitHubError, PullRequests
 from .limits import context_exceeded, limit_reset
-from .routing import route_ticket
+from .routing import prompt_tokens, route_ticket
 from .store import Store
 
 EXCERPT = 3000
@@ -31,6 +31,9 @@ def _branch(feature_id: int) -> str:
 
 def _tail(text: str, limit: int = EXCERPT) -> str:
     return text if len(text) <= limit else "...\n" + text[-limit:]
+
+
+SPEC_FILE = "FEATURE_SPEC.md"  # a copy of the approved spec in a ticket workspace, never committed
 
 
 class Runner:
@@ -254,21 +257,22 @@ class Runner:
         return (self._settings.claude_model_label if str(getattr(profile, "value", profile)) == "claude-code"
                 else self._settings.qwen_model_label)
 
-    def _choose_route(self, ticket: dict) -> tuple[Profile, str]:
+    def _choose_route(self, ticket: dict, prompt: str = "") -> tuple[Profile, str]:
         """The Owner's override wins; otherwise the routing rules decide. Either way the reason is kept."""
         if ticket.get("route_override"):
             why = ticket.get("route_override_reason") or "no reason given"
             return Profile(ticket["route_override"]), f"Owner override: {why}"
-        r = route_ticket(ticket)
+        r = route_ticket(ticket, prompt_tokens(prompt), self._settings.small_model_prompt_budget_tokens)
         return r.profile, r.reason
 
     async def _start_developer(self, feature: dict, ticket: dict) -> None:
         fid, seq = feature["id"], ticket["seq"]
-        profile, reason = self._choose_route(ticket)
+        prompt = self._developer_prompt(feature, ticket)
+        profile, reason = self._choose_route(ticket, prompt)
         run_id = str(uuid.uuid4())  # chosen and stored, with the prompt, before the engine is called
         agent_run = self._store.create_agent_run(
             fid, "developer", profile.value, run_id, ticket_id=ticket["id"], route_reason=reason,
-            model=self.model_label(profile), prompt=self._developer_prompt(feature, ticket),
+            model=self.model_label(profile), prompt=prompt,
             workspace=self._ticket_dir(fid, seq))
         self._store.set_ticket_route(ticket["id"], profile.value, reason)
         self._store.set_ticket_started(ticket["id"])
@@ -333,6 +337,13 @@ class Runner:
             if await self._usage_limit(feature, ticket, run, info):
                 return
             if await self._out_of_context(feature, ticket, run, info):
+                overflows = sum(1 for r in self._store.ticket_runs(ticket["id"], "developer")
+                                if r["profile"] == run["profile"] and r["status"] == "context_exceeded")
+                if run["profile"] != self._settings.escalation_profile and overflows >= 2:
+                    await self._escalate(feature, ticket, run, "context", overflows, trigger=f"context:{run['id']}",
+                                         reason=f"escalated from {run['profile']} to {self._settings.escalation_profile}"
+                                                f" after it ran out of context twice")
+                    return
                 await self._restart_developer(feature, ticket, run, "the agent ran out of context")
                 return
             self._store.update_agent_run(run["id"], usage=info.usage, status=info.status.value, ended=True)
@@ -368,7 +379,7 @@ class Runner:
             return  # already restarted (replay after a crash)
         run_id = str(uuid.uuid4())
         pending = f"\n\nThe last thing you were asked to fix:\n{old['pending_feedback']}" if old["pending_feedback"] else ""
-        prompt = (old["prompt"] + "\n\n## You are continuing\n"
+        prompt = (self._without_spec(feature, ticket, old) + "\n\n## You are continuing\n"
                   f"Your previous session was cut off by {cause}. Look at `git log` and `git status` to see what "
                   "is already done, then finish the task, make sure the build and tests pass, and commit." + pending)
         agent_run = self._store.create_agent_run(
@@ -377,6 +388,24 @@ class Runner:
         self._event("run.restarted", "factory", feature, ticket, role="developer", after=cause,
                     run=run_id, agent_run=agent_run)
         await self._engine.start_run(Profile(old["profile"]), old["workspace"], prompt, run_id=run_id)
+
+    def _without_spec(self, feature: dict, ticket: dict, old: dict) -> str:
+        """The old prompt with the whole spec swapped for a pointer to a copy in the workspace: a run that already
+        ran out of context must not start by reading it all again. The copy is kept out of git."""
+        spec = self._store.approved_spec(feature["id"])
+        if not spec or spec["markdown"] not in old["prompt"]:
+            return old["prompt"]
+        with open(os.path.join(old["workspace"], SPEC_FILE), "w") as f:
+            f.write(spec["markdown"])
+        exclude = os.path.join(old["workspace"], ".git", "info", "exclude")
+        os.makedirs(os.path.dirname(exclude), exist_ok=True)
+        with open(exclude, "a+") as f:
+            f.seek(0)
+            if SPEC_FILE not in f.read():
+                f.write(f"\n{SPEC_FILE}\n")
+        return old["prompt"].replace(
+            spec["markdown"], f"The full approved spec is in the file `{SPEC_FILE}` in the current directory. "
+                              "Read it only if you need it. Do not commit it.", 1)
 
     def _seen(self, fid: int, ticket: dict, kind: str, **match) -> bool:
         """Has this exact event already been recorded? Used so a replay after a crash does not repeat it."""
@@ -492,14 +521,14 @@ class Runner:
         return _tail("\n".join(lines), 6000)
 
     async def _escalate(self, feature: dict, ticket: dict, old_run: dict, source: str, rounds: int,
-                        trigger: str = "") -> None:
+                        trigger: str = "", reason: str = "") -> None:
         """Hand the ticket to the stronger agent, in the same workspace, with the full history."""
         fid = feature["id"]
         if any(r["id"] > old_run["id"] for r in self._store.ticket_runs(ticket["id"], "developer")):
             return  # already handed over (a replay after a crash); the new run is started by the normal checks
         profile = Profile(self._settings.escalation_profile)
-        reason = (f"escalated from {old_run['profile']} to {profile.value} after {rounds} failed rounds "
-                  f"(last failure: {source})")
+        reason = reason or (f"escalated from {old_run['profile']} to {profile.value} after {rounds} failed rounds "
+                            f"(last failure: {source})")
         try:
             await self._engine.interrupt(old_run["engine_run_id"])
         except EngineError:

@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     stall_resume_seconds: float = 60.0  # an idle or paused agent on an active feature is nudged after this long
     stall_silent_minutes: float = 15.0  # an agent that is "running" but silent this long is interrupted and resumed
     max_context_restarts: int = 3  # fresh runs per ticket role after the agent runs out of context, before asking the Owner
+    small_model_prompt_budget_tokens: int = 12000  # a Developer prompt bigger than this (about 4 characters a token) goes to the stronger agent
     pause_settle_seconds: float = 10.0  # a soft pause is settled once the agent has been quiet this long
     qwen_profiles: str = "omp,default"  # profiles whose tokens (not money) are capped
     verifier_profile: str = "claude-code"

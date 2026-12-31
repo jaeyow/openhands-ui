@@ -4,10 +4,10 @@
 
 **Blocked by:** 06 (Ticket runner)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A setting holds the small model's prompt budget; an over-budget ticket is routed to Claude Code with that reason shown
-- [ ] The Owner's override still wins
-- [ ] A restarted Developer prompt is shorter than the first one
-- [ ] Two context restarts on the small model escalate the ticket, and the reason is recorded
-- [ ] Tests cover each rule through the HTTP API with the fake engine
+- [x] A setting holds the small model's prompt budget; an over-budget ticket is routed to Claude Code with that reason shown
+- [x] The Owner's override still wins
+- [x] A restarted Developer prompt is shorter than the first one
+- [x] Two context restarts on the small model escalate the ticket, and the reason is recorded
+- [x] Tests cover each rule through the HTTP API with the fake engine
