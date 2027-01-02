@@ -1,11 +1,11 @@
 # Software Factory
 
-A web app that takes one feature at a time from idea to a draft pull request, using AI agents, for one **Product**.
+A web app that takes one feature at a time from idea to a draft pull request, using AI agents, for any of the **Products** the Owner has added.
 
 ## Work
 
 **Product**:
-The repository the factory builds features for, with its build, test and run commands. Version one has exactly one.
+A repository the factory builds features for, with its branch and its build, test and run commands. The Owner adds, edits and removes Products in the app; there can be many, and each **Feature** belongs to exactly one (ADR 0007).
 _Avoid_: Project, app, repo (when meaning the target)
 
 **Feature**:
