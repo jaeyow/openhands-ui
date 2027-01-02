@@ -29,7 +29,13 @@ export type PrSummary = {
   verification: { verdict: string; notes: string } | null;
   preview: { status: string; port: number; url: string } | null;
 };
+export type PrFeedback = {
+  checks: { key: string; name: string; state: "passing" | "failing" | "running"; conclusion: string | null; url: string; summary: string }[];
+  comments: { key: string; kind: "review" | "inline" | "issue"; author: string; path: string | null; url: string; body: string }[];
+  error: string | null;
+};
 export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
+export type Product = { repo: string; branch: string; source: "config" | "created"; private: boolean | null; can_create: boolean };
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -49,13 +55,28 @@ const act = (url: string, body?: unknown) => post(url, body).then((r) => json<Fe
 const tab = <T,>(id: number, seq: number, name: string) =>
   fetch(`/api/features/${id}/tickets/${seq}/${name}`, { cache: "no-store" }).then((r) => json<T>(r));
 
+const send = (method: string, url: string, body?: unknown) =>
+  fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+
 export const api = {
+  editTicket: (id: number, seq: number, t: { title: string; what_to_build: string; acceptance: string[]; blocked_by: number[] }) =>
+    send("PUT", `/api/features/${id}/tickets/${seq}`, t).then((r) => json<Ticket>(r)),
+  deleteTicket: (id: number, seq: number) => send("DELETE", `/api/features/${id}/tickets/${seq}`).then((r) => json<Feature>(r)),
+  reorderTickets: (id: number, order: number[]) =>
+    send("POST", `/api/features/${id}/tickets/reorder`, { order }).then((r) => json<Ticket[]>(r)),
+  addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string; blocked_by: number[] }) =>
+    post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
+  product: () => fetch("/api/product", { cache: "no-store" }).then((r) => json<Product>(r)),
+  createRepository: (name: string, isPrivate: boolean, description: string, starterFiles: Record<string, string>) =>
+    post("/api/product/repository", { name, private: isPrivate, description, starter_files: starterFiles }).then((r) => json<Product>(r)),
   importTickets: (folder: string, title: string) =>
     post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),
   startImported: (id: number) => post(`/api/features/${id}/start`).then((r) => json<Feature>(r)),
   backups: () => fetch("/api/backups", { cache: "no-store" }).then((r) => json<{ status: BackupStatus }>(r)),
   backupNow: () => post("/api/backups/run").then((r) => (r.ok ? undefined : json<never>(r))),
   pr: (id: number) => fetch(`/api/features/${id}/pr`, { cache: "no-store" }).then((r) => json<PrSummary>(r)),
+  prFeedback: (id: number) => fetch(`/api/features/${id}/pr/feedback`, { cache: "no-store" }).then((r) => json<PrFeedback>(r)),
+  feedbackTicket: (id: number, item: string) => post(`/api/features/${id}/pr/feedback-ticket`, { item }).then((r) => json<Ticket>(r)),
   approvePr: (id: number) => act(`/api/features/${id}/pr/approve`),
   sendBackPr: (id: number, reason: string) => act(`/api/features/${id}/pr/send-back`, { reason }),
   restartPreview: (id: number) => post(`/api/features/${id}/pr/preview`).then((r) => json<PrSummary>(r)),

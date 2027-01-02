@@ -164,6 +164,28 @@ class Store:
                  set_id, json.dumps([b + offset for b in t.blocked_by]), t.kind, t.risk, t.size, t.clarity,
                  self._redactor.redact(json.dumps(t.acceptance))))
 
+    def add_ticket(self, feature_id: int, title: str, body: str, acceptance: list[str], blocked_by: list[int],
+                   kind: str, risk: str, size: str, clarity: str) -> dict:
+        """One more ticket for a feature that already has some; it takes the next number and runs last."""
+        seq = self.max_ticket_seq(feature_id) + 1
+        tid = self.db.execute(
+            "INSERT INTO tickets (feature_id, seq, title, body, blocked_by, kind, risk, size, clarity, acceptance)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (feature_id, seq, self._redactor.redact(title), self._redactor.redact(body), json.dumps(blocked_by),
+             kind, risk, size, clarity, self._redactor.redact(json.dumps(acceptance)))).lastrowid
+        return self.get_ticket(tid)
+
+    def update_ticket(self, ticket_id: int, fields: dict) -> dict:
+        """Change the Owner-editable fields of a ticket: title, body, acceptance."""
+        cols = {"title": lambda v: self._redactor.redact(v), "body": lambda v: self._redactor.redact(v),
+                "acceptance": lambda v: self._redactor.redact(json.dumps(v)),
+                "blocked_by": lambda v: json.dumps(v)}
+        sets = ", ".join(f"{c}=?" for c in fields if c in cols)
+        if sets:
+            self.db.execute(f"UPDATE tickets SET {sets}, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?",
+                            (*[cols[c](v) for c, v in fields.items() if c in cols], ticket_id))
+        return self.get_ticket(ticket_id)
+
     @staticmethod
     def _ticket(r) -> dict:
         d = dict(r)
@@ -173,8 +195,22 @@ class Store:
 
     def list_tickets(self, feature_id: int, include_system: bool = False) -> list[dict]:
         """The feature's tickets in order. System tickets (the whole-feature check) only when asked for."""
-        sql = "SELECT * FROM tickets WHERE feature_id=?" + ("" if include_system else " AND system IS NULL")
-        return [self._ticket(r) for r in self.db.query(sql + " ORDER BY id", (feature_id,))]  # creation order
+        sql = "SELECT * FROM tickets WHERE feature_id=? AND deleted_at IS NULL" + ("" if include_system else " AND system IS NULL")
+        return [self._ticket(r) for r in self.db.query(sql + " ORDER BY position, id", (feature_id,))]
+
+    def delete_ticket(self, ticket_id: int) -> None:
+        """Hide a ticket. It stays in the database so that its number is never given to another ticket."""
+        self.db.execute("UPDATE tickets SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?", (ticket_id,))
+
+    def deleted_ticket_numbers(self, feature_id: int) -> set[int]:
+        return {r["seq"] for r in self.db.query(
+            "SELECT seq FROM tickets WHERE feature_id=? AND deleted_at IS NOT NULL", (feature_id,))}
+
+    def reorder_tickets(self, tickets_in_new_order: list[dict]) -> None:
+        """Give these tickets their existing positions back in the new order, so every other ticket stays put."""
+        slots = sorted(t["position"] for t in tickets_in_new_order)
+        for ticket, position in zip(tickets_in_new_order, slots):
+            self.db.execute("UPDATE tickets SET position=? WHERE id=?", (position, ticket["id"]))
 
     def max_ticket_seq(self, feature_id: int) -> int:
         """The highest number among the feature's real tickets; more tickets continue from here."""

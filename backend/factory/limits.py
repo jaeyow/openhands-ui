@@ -24,3 +24,13 @@ def limit_reset(text: str, now: datetime) -> datetime | None:
             at = now.replace(hour=hour, minute=minute, second=0, microsecond=0) + timedelta(minutes=1)
             return at if at > now else at + timedelta(days=1)
     return now + DEFAULT_WAIT
+
+
+_CONTEXT = re.compile(
+    r"context[ _-]?(window|length)|maximum context|prompt is too long|too many tokens|token limit|"
+    r"exceed\w* .{0,40}context|context .{0,40}exceed", re.I)
+
+
+def context_exceeded(text: str) -> bool:
+    """Did the agent stop because its conversation outgrew the model's context window?"""
+    return bool(text and _CONTEXT.search(text))

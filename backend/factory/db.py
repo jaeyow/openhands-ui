@@ -235,6 +235,37 @@ MIGRATIONS = [
     ALTER TABLE tickets ADD COLUMN source TEXT;
     ALTER TABLE features ADD COLUMN source TEXT;
     """,
+    # 16: the Owner can delete a ticket that has not started (kept, hidden, so its number is never reused)
+    # and reorder the ones that have not started (position decides the order; it starts equal to the id)
+    """
+    ALTER TABLE tickets ADD COLUMN deleted_at TEXT;
+    ALTER TABLE tickets ADD COLUMN position REAL;
+    UPDATE tickets SET position = id;
+    CREATE TRIGGER tickets_position AFTER INSERT ON tickets WHEN NEW.position IS NULL
+        BEGIN UPDATE tickets SET position = NEW.id WHERE id = NEW.id; END;
+    """,
+    # 17: which "needs the Owner" messages were sent, so none is ever sent twice (even after a restart)
+    """
+    CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        feature_id INTEGER NOT NULL REFERENCES features(id),
+        need_key TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        sent_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        UNIQUE (feature_id, need_key)
+    );
+    """,
+    # 18: the Product the Owner chose in the app (e.g. a repository the factory created); wins over config
+    """
+    CREATE TABLE product (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        repo TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        clone_url TEXT NOT NULL,
+        private INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    """,
 ]
 
 

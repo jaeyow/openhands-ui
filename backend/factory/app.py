@@ -11,17 +11,18 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from .config import Settings, load_settings
-from . import importer, retention
+from . import feedback, importer, retention
 from .backup import Backup, BackupError
 from .db import Database
 from .engine import Engine, EngineBusy, EngineError, Profile, create_engine
 from .orchestrator import CHAT_KINDS, Orchestrator, OrchestratorBusy
 from .redact import Redactor
 from .runner import Runner
-from . import views
+from .notify import Notifier
+from . import product as product_mod, views
 from .github import GitHubClient, GitHubError, PullRequests
 from .store import Store
-from .tickets_plan import parse_ticket_set
+from .tickets_plan import CLARITIES, KINDS, RISKS, SIZES, parse_ticket_set
 
 
 class StartRun(BaseModel):
@@ -43,6 +44,13 @@ class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class CreateRepository(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    private: bool = True
+    description: str = Field(default="", max_length=300)
+    starter_files: dict[str, str] = Field(default_factory=dict)  # path -> text; empty = a README only
+
+
 class ImportRequest(BaseModel):
     folder: str = Field(min_length=1, max_length=300)
     title: str | None = Field(default=None, max_length=200)
@@ -57,25 +65,54 @@ class RouteOverride(BaseModel):
     reason: str = Field(default="", max_length=500)
 
 
+class NewTicket(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    what_to_build: str = Field(min_length=1, max_length=8000)
+    acceptance: list[str] = Field(default_factory=list, max_length=30)
+    blocked_by: list[int] = Field(default_factory=list, max_length=30)
+    kind: str = "code"
+    risk: str = "none"
+    size: str = "medium"
+    clarity: str = "unclear"
+
+
+class TicketEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    what_to_build: str | None = Field(default=None, min_length=1, max_length=8000)
+    acceptance: list[str] | None = Field(default=None, max_length=30)
+    blocked_by: list[int] | None = Field(default=None, max_length=30)
+
+
+class TicketOrder(BaseModel):
+    order: list[int] = Field(max_length=200)
+
+
 class ChatMessage(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None,
-               github: PullRequests | None = None) -> FastAPI:
+               github: PullRequests | None = None, notify_transport=None,
+               repos: product_mod.Repositories | None = None) -> FastAPI:
     """Build the app. Tests pass a fake engine; production builds the real one from config."""
     settings = settings or load_settings()
     engine = engine or create_engine(
         settings.agent_server_url, settings.claude_code_oauth_token.get_secret_value()
     )
 
-    secrets = [settings.claude_code_oauth_token.get_secret_value()]
+    secrets = [settings.claude_code_oauth_token.get_secret_value(), settings.github_token.get_secret_value(),
+               settings.notify_token.get_secret_value(), settings.notify_url]
     redactor = Redactor(secrets)
     store = Store(Database(settings.database_path), redactor)
     backup = Backup(store, settings, redactor)
     orchestrator = Orchestrator(store, engine, settings)
+    products = product_mod.ProductStore(store.db)
+    if (saved_product := products.get()):
+        product_mod.adopt(settings, saved_product)  # the Owner's choice, kept in the database, wins over config
     github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
+    repos = repos or product_mod.GitHubRepositories(settings.github_token.get_secret_value())
     runner = Runner(store, engine, settings, github)
+    notifier = Notifier(store, settings, redactor, notify_transport)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -94,7 +131,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
 
         async def work():
             while True:
-                for step in (orchestrator.sync, runner.tick, housekeeping_pass):
+                for step in (orchestrator.sync, runner.tick, notifier.tick, housekeeping_pass):
                     try:
                         await step()
                     except Exception:  # keep the worker alive; the next pass retries
@@ -372,6 +409,62 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             pass
         return store.get_feature(feature_id)
 
+    @app.post("/api/features/{feature_id}/tickets", status_code=201)
+    async def add_ticket(feature_id: int, body: NewTicket):
+        """The Owner adds a ticket while the feature is still being built. It takes the next number and runs
+        after the tickets already planned; the whole-feature check then covers it too."""
+        _feature(feature_id)
+        for value, allowed, name in ((body.kind, KINDS, "kind"), (body.risk, RISKS, "risk"),
+                                     (body.size, SIZES, "size"), (body.clarity, CLARITIES, "clarity")):
+            if value not in allowed:
+                raise HTTPException(422, f"{name} must be one of {', '.join(allowed)}.")
+        known = {t["seq"] for t in store.list_tickets(feature_id)}
+        if not set(body.blocked_by) <= known:
+            raise HTTPException(422, f"blocked_by must be existing tickets: {sorted(known)}.")
+        fields = dict(title=" ".join(body.title.split()), body=body.what_to_build.strip(),
+                      acceptance=[c.strip() for c in body.acceptance if c.strip()],
+                      blocked_by=sorted(set(body.blocked_by)),
+                      kind=body.kind, risk=body.risk, size=body.size, clarity=body.clarity)
+        try:
+            return await runner.add_ticket(feature_id, fields)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    async def _change_ticket(feature_id: int, action):
+        _feature(feature_id)
+        try:
+            return await action
+        except LookupError as exc:
+            raise HTTPException(404, str(exc))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
+    @app.put("/api/features/{feature_id}/tickets/{seq}")
+    async def edit_ticket(feature_id: int, seq: int, body: TicketEdit):
+        changes: dict = {}
+        if body.title is not None:
+            changes["title"] = " ".join(body.title.split())
+        if body.what_to_build is not None:
+            changes["body"] = body.what_to_build.strip()
+        if body.acceptance is not None:
+            changes["acceptance"] = [c.strip() for c in body.acceptance if c.strip()]
+        if body.blocked_by is not None:
+            known = {t["seq"] for t in store.list_tickets(feature_id)} - {seq}
+            if not set(body.blocked_by) <= known:
+                raise HTTPException(422, f"blocked_by must be other existing tickets: {sorted(known)}.")
+            changes["blocked_by"] = sorted(set(body.blocked_by))
+        return await _change_ticket(feature_id, runner.edit_ticket(feature_id, seq, changes))
+
+    @app.post("/api/features/{feature_id}/tickets/reorder")
+    async def reorder_tickets(feature_id: int, body: TicketOrder):
+        await _change_ticket(feature_id, runner.reorder_tickets(feature_id, body.order))
+        return store.list_tickets(feature_id)
+
+    @app.delete("/api/features/{feature_id}/tickets/{seq}")
+    async def delete_ticket(feature_id: int, seq: int):
+        await _change_ticket(feature_id, runner.delete_ticket(feature_id, seq))
+        return store.get_feature(feature_id)
+
     @app.post("/api/features/{feature_id}/tickets/{seq}/retry")
     async def retry_ticket(feature_id: int, seq: int):
         feature = _feature(feature_id)
@@ -495,6 +588,47 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         feature = _feature(feature_id)
         return await views.pr_summary(store, runner, settings, feature)
 
+    @app.get("/api/features/{feature_id}/pr/feedback")
+    async def get_pr_feedback(feature_id: int):
+        """CI checks and review comments, read from GitHub now. The screen still loads if GitHub does not answer."""
+        feature = _feature(feature_id)
+        pr = store.get_pr(feature_id)
+        if pr is None:
+            return {"checks": [], "comments": [], "error": None}
+        got = await feedback.fetch(runner, github, feature, pr["number"])
+        return {"checks": feedback.checks_view(got["checks"], store.redact),
+                "comments": feedback.comments_view(got["comments"], store.redact), "error": got["error"]}
+
+    class FeedbackItem(BaseModel):
+        item: str = Field(min_length=1, max_length=40)  # "check-<id>" or "<review|inline|issue>-<id>"
+
+    @app.post("/api/features/{feature_id}/pr/feedback-ticket", status_code=201)
+    async def feedback_ticket(feature_id: int, body: FeedbackItem):
+        """Turn one failing check or one comment into a ticket. The text is read from GitHub again here, never taken
+        from the browser, so a ticket always says what GitHub says."""
+        feature = _feature(feature_id)
+        pr = store.get_pr(feature_id)
+        if feature["step"] != "pr_review" or pr is None:
+            raise HTTPException(409, "There is no pull request waiting for your decision.")
+        got = await feedback.fetch(runner, github, feature, pr["number"])
+        if got["error"]:
+            raise HTTPException(502, got["error"])
+        check = next((c for c in got["checks"] if feedback.check_key(c) == body.item), None)
+        comment = next((c for c in got["comments"] if feedback.comment_key(c) == body.item), None)
+        if check is not None:
+            if feedback.check_state(check) != "failing":
+                raise HTTPException(409, "That check is not failing.")
+            fields = feedback.ticket_from_check(check, store.redact)
+        elif comment is not None:
+            fields = feedback.ticket_from_comment(comment, store.redact)
+        else:
+            raise HTTPException(404, "GitHub no longer lists that check or comment.")
+        fields.update(blocked_by=[], kind="code", risk="none", size="medium", clarity="unclear")
+        try:
+            return await runner.add_feedback_ticket(feature_id, fields, body.item)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+
     @app.post("/api/features/{feature_id}/pr/approve")
     async def approve_pr(feature_id: int):
         _feature(feature_id)
@@ -557,6 +691,32 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
+
+    # --- the Product -------------------------------------------------------------------------------
+    @app.get("/api/product")
+    async def get_product():
+        return product_mod.view(settings, products.get())
+
+    @app.post("/api/product/repository", status_code=201)
+    async def create_product_repository(body: CreateRepository):
+        try:
+            name = product_mod.check_name(body.name)
+            files = product_mod.check_files(body.starter_files)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if any(f["status"] in ("active", "waiting_on_me", "paused") for f in store.list_features()):
+            raise HTTPException(409, "Features are in progress on the current Product. Finish or abandon them before "
+                                     "switching to a new repository.")
+        try:
+            made = await product_mod.create_product(repos, name, body.private, body.description, files)
+        except product_mod.RepoError as exc:
+            raise HTTPException({"no_permission": 403, "name_taken": 409, "no_token": 400}.get(exc.kind, 502), str(exc))
+        products.save(made["full_name"], made["default_branch"], made["clone_url"], made["private"])
+        product_mod.adopt(settings, products.get())
+        if isinstance(github, GitHubClient):
+            github.set_repo(settings.product_repo)
+        store.add_event("product.created", "owner", {"repo": made["full_name"], "private": made["private"]})
+        return product_mod.view(settings, products.get())
 
     # --- importing ticket files ---------------------------------------------------------------------
     @app.post("/api/import/tickets")

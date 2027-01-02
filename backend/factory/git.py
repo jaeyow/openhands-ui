@@ -10,6 +10,12 @@ class GitError(Exception):
     pass
 
 
+class MergeConflict(GitError):
+    def __init__(self, files: list[str]):
+        super().__init__("conflicting files: " + ", ".join(files))
+        self.files = files
+
+
 # The factory runs git inside clones that agents can write to. An agent could plant a command in a clone's
 # config, hooks or attributes so that git would run it later, inside the factory (which holds the GitHub token).
 # Two layers stop that: the repository is reset to a known-good config with no hooks before git touches it, and
@@ -134,7 +140,15 @@ async def integrate(feature_repo: str, ticket_repo: str, ticket_branch: str, fea
     sanitize_repo(ticket_repo)  # fetching runs git inside the agent's clone too
     await run_git("fetch", ticket_repo, f"{ticket_branch}:refs/heads/{ticket_branch}", cwd=feature_repo)
     await run_git("checkout", feature_branch, cwd=feature_repo)
-    await run_git("merge", "--ff-only", ticket_branch, cwd=feature_repo)
+    try:
+        await run_git("merge", "--ff-only", ticket_branch, cwd=feature_repo)
+    except GitError:  # another ticket was integrated meanwhile (parallel tickets): a real merge is needed
+        try:
+            await run_git("merge", "--no-edit", ticket_branch, cwd=feature_repo)
+        except GitError:
+            files = (await run_git("diff", "--name-only", "--diff-filter=U", cwd=feature_repo)).split()
+            await run_git("merge", "--abort", cwd=feature_repo)
+            raise MergeConflict(files or ["(unknown)"])
     return await run_git("rev-parse", "--short", "HEAD", cwd=feature_repo)
 
 

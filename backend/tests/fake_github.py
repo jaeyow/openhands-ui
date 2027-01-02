@@ -6,6 +6,8 @@ class FakeGitHub:
     def __init__(self):
         self.prs: dict[int, dict] = {}
         self.calls: list[tuple] = []
+        self.checks: list[dict] = []    # as GitHubClient.check_runs returns them
+        self.feedback: list[dict] = []  # as GitHubClient.comments returns them
         self.fail_next: dict[str, int] = {}  # method name -> how many calls should fail with a GitHubError
 
     def _maybe_fail(self, name: str):
@@ -36,3 +38,61 @@ class FakeGitHub:
         self.calls.append(("mark_ready", number))
         self._maybe_fail("mark_ready")
         self.prs[number]["draft"] = False
+
+    # what GitHub would say about the pull request after it opened (tests fill these in)
+    async def check_runs(self, sha):
+        self.calls.append(("check_runs", sha))
+        self._maybe_fail("check_runs")
+        return list(self.checks)
+
+    async def comments(self, number):
+        self.calls.append(("comments", number))
+        self._maybe_fail("comments")
+        return list(self.feedback)
+
+
+class FakeGitHubRepos:
+    """A stand-in for GitHub's repository-creation API. Like GitHub, a new repository has no commits until a file is
+    created in it through the contents API (which makes the first commit on the default branch). Repositories are
+    real local git repositories so the factory can really clone from them."""
+
+    def __init__(self, root):
+        self.root = root
+        self.owner = "owner"
+        self.repos: dict[str, dict] = {}          # full_name -> {"private": bool, "path": str}
+        self.calls: list[tuple] = []
+        self.deny = False                          # the token may not create repositories
+        self.taken: set[str] = set()               # names that already exist on the account
+
+    @staticmethod
+    def _git(*args, cwd):
+        import subprocess
+        subprocess.run(("git", "-c", "user.name=gh", "-c", "user.email=gh@gh", *args), cwd=cwd, check=True,
+                       capture_output=True)
+
+    async def create_repository(self, name, private, description=""):
+        import os
+        from factory.product import RepoError
+        self.calls.append(("create_repository", name, private))
+        if self.deny:
+            raise RepoError("no_permission", "GitHub refused (403)")
+        full = f"{self.owner}/{name}"
+        if name in self.taken or full in self.repos:
+            raise RepoError("name_taken", "GitHub says the name is taken (422)")
+        path = os.path.join(str(self.root), "gh", self.owner, name)
+        os.makedirs(path)
+        self._git("init", "-q", "-b", "main", cwd=path)
+        self.repos[full] = {"private": private, "path": path, "description": description}
+        return {"full_name": full, "default_branch": "main", "clone_url": path,
+                "html_url": f"https://github.com/{full}", "private": private}
+
+    async def create_file(self, full_name, path, content, message):
+        import os
+        self.calls.append(("create_file", full_name, path))
+        repo = self.repos[full_name]["path"]
+        dest = os.path.join(repo, path)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w") as f:
+            f.write(content)
+        self._git("add", "-A", cwd=repo)
+        self._git("commit", "-qm", message, cwd=repo)

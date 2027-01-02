@@ -131,6 +131,7 @@ class FakeEngine:
         return handle
 
     async def stop_background(self, handle: str) -> str:
+        self.calls.append(("stop_background", handle))
         self.background[handle]["running"] = False
         return self.background[handle]["log"]
 

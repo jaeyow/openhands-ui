@@ -125,6 +125,7 @@ body {
 .route h3 { margin: 8px 0; }
 .route-form { display: grid; gap: 8px; max-width: 520px; }
 .route-form select, .route-form input { min-height: 44px; padding: 0 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.route-form textarea { padding: 10px 12px; font: inherit; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .route-form button { min-height: 48px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; font: inherit; font-weight: 600; }
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
@@ -169,3 +170,8 @@ th { background: #eef1f6; white-space: nowrap; }
 
 .navlink { margin-right: auto; margin-left: 12px; color: var(--accent); font-weight: 600; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
 .tag.imported { background: #efe3ff; color: #50208a; }
+
+.add-ticket { display: grid; gap: 10px; margin: 0 0 12px; max-width: 640px; }
+.add-ticket label { display: grid; gap: 4px; font-weight: 600; }
+.add-ticket input, .add-ticket textarea, .add-ticket select { font: inherit; padding: 8px 10px; border: 1px solid #c8cfd9; border-radius: 10px; }
+.ticket-actions { margin: 8px 0 0; gap: 6px; } .ticket-actions button { min-height: 36px; padding: 0 10px; }
