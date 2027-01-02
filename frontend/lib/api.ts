@@ -20,6 +20,7 @@ export type Stats = { runs: StatRun[]; total: { tokens: number; cost_usd: number
 export type LogSection = { title: string; text: string };
 export type PrSummary = {
   pr: { number: number; url: string; status: "draft" | "ready"; head: string; base: string } | null;
+  local: { branch: string; base: string; target: string } | null;
   step: string; status: string;
   spec: { title: string; markdown: string } | null;
   tickets: { seq: number; title: string; stage: string; agent: string | null; proof: boolean }[];

@@ -1,7 +1,7 @@
 # openhands-ui: the software factory
 
 A web app that takes one feature at a time from idea to a draft pull request using AI agents.
-See `docs/spec.md`, `GLOSSARY.md`, `docs/adr/` and `docs/tickets/`.
+**New here? Start with [`docs/getting-started.md`](docs/getting-started.md)**: run it on one machine against a local git repository, then switch to GitHub. See also `docs/spec.md`, `GLOSSARY.md`, `docs/adr/`, `docs/final-report.md` and `docs/security-review.md`.
 
 ## Run
 

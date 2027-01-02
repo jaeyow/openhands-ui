@@ -1006,13 +1006,22 @@ class Runner:
 
     async def _publish(self, feature: dict) -> None:
         fid = feature["id"]
-        if self._github is None:
+        local = self._settings.pull_requests == "none"
+        if self._github is None and not local:
             raise GitHubError("GitHub is not configured")
         repo, branch = self._feature_repo(fid), _branch(fid)
         await git.push_branch(repo, self._push_url(), self._settings.github_token.get_secret_value(), branch)
         head = await git.run_git("rev-parse", "--short", "HEAD", cwd=repo)
         if not any(e["data"].get("head") == head for e in self._store.list_events(fid, ("feature.pushed",))):
             self._store.add_event("feature.pushed", "factory", {"branch": branch, "head": head}, feature_id=fid)
+        if local:  # a local trial: the finished branch is the deliverable; there is no pull request to open
+            if not self._seen_feature_event(fid, "pr.skipped", head=head):
+                self._store.add_event("pr.skipped", "factory", {"branch": branch, "head": head,
+                                                                "reason": "FACTORY_PULL_REQUESTS=none"}, feature_id=fid)
+            await self.ensure_review_preview(feature)
+            self._store.set_attention(fid, None)
+            self._store.set_step(fid, "pr_review", "waiting_on_me")
+            return
         title, body = self._pr_text(feature)
         pr = self._store.get_pr(fid)
         if pr is None:
@@ -1029,6 +1038,9 @@ class Runner:
         await self.ensure_review_preview(feature)
         self._store.set_attention(fid, None)
         self._store.set_step(fid, "pr_review", "waiting_on_me")
+
+    def _seen_feature_event(self, fid: int, kind: str, **match) -> bool:
+        return any(all(e["data"].get(k) == v for k, v in match.items()) for e in self._store.list_events(fid, (kind,)))
 
     def _check_ticket(self, fid: int) -> dict | None:
         """The latest whole-feature check ticket."""
@@ -1053,14 +1065,15 @@ class Runner:
     async def approve_pr(self, feature_id: int) -> None:
         feature = self._store.get_feature(feature_id)
         pr = self._store.get_pr(feature_id)
-        if feature["step"] != "pr_review" or pr is None:
+        local = self._settings.pull_requests == "none"
+        if feature["step"] != "pr_review" or (pr is None and not local):
             raise ValueError("There is no pull request waiting for your decision.")
-        if pr["status"] != "ready":  # replay-safe: marking ready twice is skipped
+        if pr is not None and pr["status"] != "ready":  # replay-safe: marking ready twice is skipped
             await self._github.mark_ready(pr["number"], pr["node_id"])
             self._store.set_pr_status(feature_id, "ready")
         await self._stop_review_preview(feature_id)
         self._store.add_approval(feature_id, "pull_request", "approved")
-        self._store.add_event("pr.approved", "owner", {"number": pr["number"]}, feature_id=feature_id)
+        self._store.add_event("pr.approved", "owner", {"number": pr["number"] if pr else None}, feature_id=feature_id)
         self._store.set_step(feature_id, "pr_approved", "completed")
 
     async def send_back_pr(self, feature_id: int, reason: str, relay) -> None:
