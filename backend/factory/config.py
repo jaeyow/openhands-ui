@@ -19,15 +19,15 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="FACTORY_", extra="ignore")
 
     # Product the factory builds
-    product_repo: str = Field(description="owner/name of the product repository")
+    product_repo: str = ""  # only read once, to create the first Product on an older database (ADR 0007)
     product_branch: str = "main"
     product_clone_url: str = ""  # default: https://github.com/<product_repo>.git
     product_push_url: str = ""  # default: the clone URL
     pull_requests: str = "github"      # "github": open a draft PR. "none": only push the branch (a local trial, no GitHub)
     github_token: SecretStr = SecretStr("")  # held by the factory only, never given to agents
-    build_command: str
-    test_command: str
-    run_command: str
+    build_command: str = ""
+    test_command: str = ""
+    run_command: str = ""
     install_command: str = ""  # installs the product's dependencies in a workspace, e.g. "npm install --no-audit --no-fund"
 
     # Agent engine and models

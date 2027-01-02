@@ -40,8 +40,9 @@ class Store:
                 "data": json.loads(r["data"])}
 
     # --- features -------------------------------------------------------------------------
-    def create_feature(self, title: str) -> dict:
-        cur = self.db.execute("INSERT INTO features (title) VALUES (?)", (self._redactor.redact(title),))
+    def create_feature(self, title: str, product_id: int | None = None) -> dict:
+        cur = self.db.execute("INSERT INTO features (title, product_id) VALUES (?, ?)",
+                              (self._redactor.redact(title), product_id))
         fid = cur.lastrowid
         self.add_event("feature.created", "owner", {"title": title}, feature_id=fid)
         return self.get_feature(fid)

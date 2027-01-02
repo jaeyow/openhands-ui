@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] New migration: `products` table, `features.product_id`, existing rows attached to the migrated Product
 - [ ] `GET/POST /api/products`, `GET/PATCH /api/products/{id}`, archive instead of delete when Features exist

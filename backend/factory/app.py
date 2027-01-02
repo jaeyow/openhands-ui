@@ -38,6 +38,32 @@ class Message(BaseModel):
 
 class NewFeature(BaseModel):
     idea: str = Field(min_length=1, max_length=4000)
+    product_id: int | None = None  # omitted: the only Product, when there is exactly one
+
+
+class NewProduct(BaseModel):
+    repo: str = Field(min_length=1, max_length=200)  # owner/name
+    name: str = Field(default="", max_length=100)
+    branch: str = Field(default="main", min_length=1, max_length=200)
+    clone_url: str = Field(default="", max_length=500)
+    push_url: str = Field(default="", max_length=500)
+    install_command: str = Field(default="", max_length=500)
+    build_command: str = Field(default="", max_length=500)
+    test_command: str = Field(default="", max_length=500)
+    run_command: str = Field(default="", max_length=500)
+    pull_requests: str = "github"
+
+
+class ProductEdit(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    branch: str | None = Field(default=None, min_length=1, max_length=200)
+    clone_url: str | None = Field(default=None, max_length=500)
+    push_url: str | None = Field(default=None, max_length=500)
+    install_command: str | None = Field(default=None, max_length=500)
+    build_command: str | None = Field(default=None, max_length=500)
+    test_command: str | None = Field(default=None, max_length=500)
+    run_command: str | None = Field(default=None, max_length=500)
+    pull_requests: str | None = None
 
 
 class SendBack(BaseModel):
@@ -109,6 +135,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     products = product_mod.ProductStore(store.db)
     if (saved_product := products.get()):
         product_mod.adopt(settings, saved_product)  # the Owner's choice, kept in the database, wins over config
+    product_list = product_mod.Products(store.db)
+    product_list.migrate_from_settings(settings)  # first start after ADR 0007: the env-defined Product becomes a record
     github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
     repos = repos or product_mod.GitHubRepositories(settings.github_token.get_secret_value())
     runner = Runner(store, engine, settings, github)
@@ -283,7 +311,20 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
     @app.post("/api/features", status_code=201)
     async def create_feature(body: NewFeature):
         title = " ".join(body.idea.split())[:80]
-        feature = store.create_feature(title)
+        if body.product_id is None:
+            live = product_list.list()
+            if len(live) != 1:
+                raise HTTPException(422, "Choose a Product for this Feature." if live else
+                                    "Add a Product first: there is nothing to build yet.")
+            product_id = live[0]["id"]
+        else:
+            chosen = product_list.get(body.product_id)
+            if not chosen:
+                raise HTTPException(404, "No such Product.")
+            if chosen["archived_at"]:
+                raise HTTPException(409, "That Product is archived. Choose another, or add it again.")
+            product_id = chosen["id"]
+        feature = store.create_feature(title, product_id)
         await _send(feature["id"], body.idea)
         return feature
 
@@ -692,7 +733,49 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
 
-    # --- the Product -------------------------------------------------------------------------------
+    # --- the Products (ADR 0007) ---------------------------------------------------------------------
+    _PRODUCT_STATUS = {"invalid": 400, "missing": 404, "duplicate": 409, "in_use": 409}
+
+    def _product_error(exc: product_mod.ProductError) -> HTTPException:
+        return HTTPException(_PRODUCT_STATUS.get(exc.kind, 400), str(exc))
+
+    @app.get("/api/products")
+    async def list_products(include_archived: bool = False):
+        return product_list.list(include_archived)
+
+    @app.post("/api/products", status_code=201)
+    async def add_product(body: NewProduct):
+        try:
+            made = product_list.create(**body.model_dump())
+        except product_mod.ProductError as exc:
+            raise _product_error(exc)
+        store.add_event("product.added", "owner", {"repo": made["repo"], "product_id": made["id"]})
+        return made
+
+    @app.get("/api/products/{product_id}")
+    async def get_product_by_id(product_id: int):
+        found = product_list.get(product_id)
+        if not found:
+            raise HTTPException(404, "No such Product.")
+        return found
+
+    @app.patch("/api/products/{product_id}")
+    async def edit_product(product_id: int, body: ProductEdit):
+        try:
+            return product_list.update(product_id, body.model_dump(exclude_none=True))
+        except product_mod.ProductError as exc:
+            raise _product_error(exc)
+
+    @app.post("/api/products/{product_id}/archive")
+    async def archive_product(product_id: int):
+        try:
+            made = product_list.archive(product_id)
+        except product_mod.ProductError as exc:
+            raise _product_error(exc)
+        store.add_event("product.archived", "owner", {"repo": made["repo"], "product_id": made["id"]})
+        return made
+
+    # --- the Product (single, being replaced by the Products above) ---------------------------------------
     @app.get("/api/product")
     async def get_product():
         return product_mod.view(settings, products.get())
@@ -712,6 +795,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except product_mod.RepoError as exc:
             raise HTTPException({"no_permission": 403, "name_taken": 409, "no_token": 400}.get(exc.kind, 502), str(exc))
         products.save(made["full_name"], made["default_branch"], made["clone_url"], made["private"])
+        # This older endpoint replaces the Product; the Add Product screen (ticket 27) adds alongside instead.
+        # No Feature is in progress here (checked above), so archiving the others loses nothing.
+        for other in product_list.list():
+            product_list.archive(other["id"])
+        product_list.create(made["full_name"], branch=made["default_branch"], clone_url=made["clone_url"],
+                            install_command=settings.install_command, build_command=settings.build_command,
+                            test_command=settings.test_command, run_command=settings.run_command,
+                            pull_requests=settings.pull_requests, private=made["private"])
         product_mod.adopt(settings, products.get())
         if isinstance(github, GitHubClient):
             github.set_repo(settings.product_repo)

@@ -266,6 +266,28 @@ MIGRATIONS = [
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
     );
     """,
+    # 19: many Products (ADR 0007). Every Feature belongs to one; the single-row `product` table above is only read once,
+    # to migrate it. product_id stays nullable so a database with Features and no Product still starts.
+    """
+    CREATE TABLE products (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        branch TEXT NOT NULL DEFAULT 'main',
+        clone_url TEXT NOT NULL DEFAULT '',
+        push_url TEXT NOT NULL DEFAULT '',
+        install_command TEXT NOT NULL DEFAULT '',
+        build_command TEXT NOT NULL DEFAULT '',
+        test_command TEXT NOT NULL DEFAULT '',
+        run_command TEXT NOT NULL DEFAULT '',
+        pull_requests TEXT NOT NULL DEFAULT 'github',
+        private INTEGER,
+        archived_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE UNIQUE INDEX products_repo_live ON products(repo) WHERE archived_at IS NULL;
+    ALTER TABLE features ADD COLUMN product_id INTEGER REFERENCES products(id);
+    """,
 ]
 
 

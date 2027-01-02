@@ -27,12 +27,12 @@ def test_loads_from_environment(monkeypatch):
 
 
 def test_missing_required_values_give_a_clear_message(monkeypatch):
-    monkeypatch.setenv("FACTORY_PRODUCT_REPO", "o/r")
     with pytest.raises(ConfigError) as e:
         load_settings()
     msg = str(e.value)
-    assert "FACTORY_BUILD_COMMAND" in msg and "FACTORY_AGENT_SERVER_URL" in msg
-    assert "FACTORY_PRODUCT_REPO" not in msg
+    assert "FACTORY_AGENT_SERVER_URL" in msg
+    # the Product's repository and commands are chosen in the app now (ADR 0007), so they are no longer required
+    assert "FACTORY_PRODUCT_REPO" not in msg and "FACTORY_BUILD_COMMAND" not in msg
 
 
 def test_file_values_are_used_and_environment_wins(monkeypatch, tmp_path):

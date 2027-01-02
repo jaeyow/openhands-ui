@@ -156,3 +156,110 @@ async def create_product(repos: Repositories, name: str, private: bool, descript
         raise RepoError("other", f"{made['full_name']} was created, but its first commit failed: {exc} "
                         "It was not made the Product; delete or fix it on GitHub, then try again.") from exc
     return made
+
+
+# --- the Products (ADR 0007) -----------------------------------------------------------------------------
+
+_REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+PULL_REQUEST_MODES = ("github", "none")
+EDITABLE = ("name", "branch", "clone_url", "push_url", "install_command", "build_command", "test_command",
+            "run_command", "pull_requests")
+_COLUMNS = "id, name, repo, branch, clone_url, push_url, install_command, build_command, test_command, run_command, " \
+           "pull_requests, private, archived_at, created_at"
+
+
+class ProductError(Exception):
+    """kind: 'invalid', 'missing', 'duplicate' or 'in_use'. The message is safe to show the Owner."""
+
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind = kind
+
+
+def check_repo(repo: str) -> str:
+    repo = repo.strip()
+    if not _REPO.match(repo):
+        raise ProductError("invalid", "A repository is written owner/name, with letters, digits, '-', '_' and '.' only.")
+    return repo
+
+
+class Products:
+    """Every Product the Owner has added. A Product is archived, never deleted, so the history of its Features stays."""
+
+    def __init__(self, db: Database):
+        self._db = db
+
+    @staticmethod
+    def _view(r) -> dict:
+        d = dict(r)
+        d["private"] = None if d["private"] is None else bool(d["private"])
+        return d
+
+    def list(self, include_archived: bool = False) -> list[dict]:
+        where = "" if include_archived else "WHERE archived_at IS NULL "
+        return [self._view(r) for r in self._db.query(f"SELECT {_COLUMNS} FROM products {where}ORDER BY id")]
+
+    def get(self, product_id: int) -> dict | None:
+        r = self._db.one(f"SELECT {_COLUMNS} FROM products WHERE id=?", (product_id,))
+        return self._view(r) if r else None
+
+    def create(self, repo: str, *, name: str = "", branch: str = "main", clone_url: str = "", push_url: str = "",
+               install_command: str = "", build_command: str = "", test_command: str = "", run_command: str = "",
+               pull_requests: str = "github", private: bool | None = None) -> dict:
+        repo = check_repo(repo)
+        if pull_requests not in PULL_REQUEST_MODES:
+            raise ProductError("invalid", "Pull requests must be 'github' or 'none'.")
+        if not branch.strip():
+            raise ProductError("invalid", "A Product needs a branch.")
+        if self._db.one("SELECT id FROM products WHERE repo=? AND archived_at IS NULL", (repo,)):
+            raise ProductError("duplicate", f"{repo} is already a Product.")
+        cur = self._db.execute(
+            "INSERT INTO products (name, repo, branch, clone_url, push_url, install_command, build_command, "
+            "test_command, run_command, pull_requests, private) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (name.strip() or repo.split("/")[1], repo, branch.strip(), clone_url, push_url, install_command,
+             build_command, test_command, run_command, pull_requests, None if private is None else int(private)))
+        return self.get(cur.lastrowid)
+
+    def update(self, product_id: int, fields: dict) -> dict:
+        current = self.get(product_id)
+        if not current:
+            raise ProductError("missing", "No such Product.")
+        changes = {k: v for k, v in fields.items() if k in EDITABLE and v is not None}
+        if "pull_requests" in changes and changes["pull_requests"] not in PULL_REQUEST_MODES:
+            raise ProductError("invalid", "Pull requests must be 'github' or 'none'.")
+        if "branch" in changes and not changes["branch"].strip():
+            raise ProductError("invalid", "A Product needs a branch.")
+        if changes:
+            self._db.execute(f"UPDATE products SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?",
+                             (*changes.values(), product_id))
+        return self.get(product_id)
+
+    def archive(self, product_id: int) -> dict:
+        if not self.get(product_id):
+            raise ProductError("missing", "No such Product.")
+        busy = self._db.one("SELECT COUNT(*) AS n FROM features WHERE product_id=? AND status IN "
+                            "('active','waiting_on_me','paused')", (product_id,))["n"]
+        if busy:
+            raise ProductError("in_use", f"{busy} Feature(s) are in progress on this Product. Finish or abandon "
+                                         "them before archiving it.")
+        self._db.execute("UPDATE products SET archived_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                         "WHERE id=? AND archived_at IS NULL", (product_id,))
+        return self.get(product_id)
+
+    def migrate_from_settings(self, settings: Settings) -> dict | None:
+        """First start after ADR 0007: if there are no Products yet and the old settings name a repository, make one
+        Product from them and attach every existing Feature to it. The old variables are ignored from then on."""
+        if self.list(include_archived=True) or not settings.product_repo:
+            return None
+        try:
+            repo = check_repo(settings.product_repo)
+        except ProductError:
+            return None
+        saved = ProductStore(self._db).get()
+        made = self.create(repo, branch=settings.product_branch, clone_url=settings.product_clone_url,
+                           push_url=settings.product_push_url, install_command=settings.install_command,
+                           build_command=settings.build_command, test_command=settings.test_command,
+                           run_command=settings.run_command, pull_requests=settings.pull_requests,
+                           private=bool(saved["private"]) if saved else None)
+        self._db.execute("UPDATE features SET product_id=? WHERE product_id IS NULL", (made["id"],))
+        return made
