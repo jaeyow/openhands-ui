@@ -4,12 +4,12 @@ from factory.app import create_app
 from tests.fake_engine import FakeEngine
 
 
-def test_health_reports_product_and_engine(client):
+def test_health_reports_products_and_engine(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["product"] == {"repo": "jaeyow/factory-sandbox", "branch": "main"}
+    assert body["products"] == [{"id": 1, "repo": "jaeyow/factory-sandbox", "branch": "main"}]
     assert body["engine"] == {"reachable": True}
 
 

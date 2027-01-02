@@ -96,3 +96,44 @@ class FakeGitHubRepos:
             f.write(content)
         self._git("add", "-A", cwd=repo)
         self._git("commit", "-qm", message, cwd=repo)
+
+    # --- existing repositories (ticket 27) ---------------------------------------------------------------
+    def seed(self, name, files, private=True, branch="main"):
+        """An existing repository with these files already committed."""
+        import os
+        path = os.path.join(str(self.root), "gh", self.owner, name)
+        os.makedirs(path)
+        self._git("init", "-q", "-b", branch, cwd=path)
+        for rel, text in files.items():
+            dest = os.path.join(path, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "w") as f:
+                f.write(text)
+        if files:
+            self._git("add", "-A", cwd=path)
+            self._git("commit", "-qm", "seed", cwd=path)
+        self.repos[f"{self.owner}/{name}"] = {"private": private, "path": path, "description": "", "branch": branch}
+
+    async def list_repositories(self):
+        self.calls.append(("list_repositories",))
+        return [{"full_name": k, "default_branch": v.get("branch", "main"), "private": v["private"],
+                 "description": v.get("description", "")} for k, v in self.repos.items()]
+
+    async def get_repository(self, full_name):
+        from factory.product import RepoError
+        self.calls.append(("get_repository", full_name))
+        if full_name not in self.repos:
+            raise RepoError("not_found", f"GitHub has no repository {full_name} that this token can see.")
+        v = self.repos[full_name]
+        return {"full_name": full_name, "default_branch": v.get("branch", "main"), "clone_url": v["path"],
+                "private": v["private"]}
+
+    async def read_file(self, full_name, path, branch):
+        import os
+        target = os.path.join(self.repos[full_name]["path"], path)
+        if not os.path.isfile(target):
+            return None
+        try:
+            return open(target).read()
+        except OSError:
+            return None

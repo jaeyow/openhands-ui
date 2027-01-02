@@ -74,10 +74,17 @@ class SendBack(BaseModel):
     reason: str = Field(min_length=1, max_length=4000)
 
 
+class InspectRepository(BaseModel):
+    repo: str = Field(min_length=1, max_length=200)
+    branch: str | None = Field(default=None, max_length=200)
+
+
 class CreateRepository(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     private: bool = True
     description: str = Field(default="", max_length=300)
+    stack: str = "none"  # suggests install, build, test and run commands: node, python or none
+    pull_requests: str = "github"
     starter_files: dict[str, str] = Field(default_factory=dict)  # path -> text; empty = a README only
 
 
@@ -232,7 +239,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
             return {"status": "ok"}  # the container health check: no details for anyone outside the tailnet
         return {
             "status": "ok",
-            "product": {"repo": settings.product_repo, "branch": settings.product_branch},
+            "products": [{"id": p["id"], "repo": p["repo"], "branch": p["branch"]} for p in product_list.list()],
             "engine": {"reachable": await engine.ping()},
             "backup": backup.status(),
         }
@@ -790,37 +797,46 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         store.add_event("product.archived", "owner", {"repo": made["repo"], "product_id": made["id"]})
         return made
 
-    # --- the Product (single, being replaced by the Products above) ---------------------------------------
-    @app.get("/api/product")
-    async def get_product():
-        return product_mod.view(settings, products.get())
+    @app.get("/api/github/repositories")
+    async def list_github_repositories():
+        try:
+            return await repos.list_repositories()
+        except product_mod.RepoError as exc:
+            raise HTTPException({"no_permission": 403, "no_token": 400}.get(exc.kind, 502), str(exc))
 
-    @app.post("/api/product/repository", status_code=201)
+    @app.post("/api/products/inspect")
+    async def inspect_repository(body: InspectRepository):
+        """Look at an existing repository before adding it: does the branch have a commit, and which commands fit."""
+        try:
+            return await product_mod.inspect_repository(repos, body.repo, body.branch)
+        except product_mod.ProductError as exc:
+            raise _product_error(exc)
+        except product_mod.RepoError as exc:
+            raise HTTPException({"no_permission": 403, "no_token": 400, "not_found": 404}.get(exc.kind, 502), str(exc))
+
+    @app.post("/api/products/new-repository", status_code=201)
     async def create_product_repository(body: CreateRepository):
+        """Create a new GitHub repository with a first commit and add it as a Product, next to the others."""
         try:
             name = product_mod.check_name(body.name)
             files = product_mod.check_files(body.starter_files)
         except ValueError as exc:
             raise HTTPException(400, str(exc))
-        if any(f["status"] in ("active", "waiting_on_me", "paused") for f in store.list_features()):
-            raise HTTPException(409, "Features are in progress on the current Product. Finish or abandon them before "
-                                     "switching to a new repository.")
+        if body.stack not in product_mod.STACKS:
+            raise HTTPException(400, f"Stack must be one of: {', '.join(product_mod.STACKS)}.")
         try:
             made = await product_mod.create_product(repos, name, body.private, body.description, files)
         except product_mod.RepoError as exc:
             raise HTTPException({"no_permission": 403, "name_taken": 409, "no_token": 400}.get(exc.kind, 502), str(exc))
-        products.save(made["full_name"], made["default_branch"], made["clone_url"], made["private"])
-        # This older endpoint replaces the Product; the Add Product screen (ticket 27) adds alongside instead.
-        # No Feature is in progress here (checked above), so archiving the others loses nothing.
-        for other in product_list.list():
-            product_list.archive(other["id"])
-        product_list.create(made["full_name"], branch=made["default_branch"], clone_url=made["clone_url"],
-                            install_command=settings.install_command, build_command=settings.build_command,
-                            test_command=settings.test_command, run_command=settings.run_command,
-                            pull_requests=settings.pull_requests, private=made["private"])
-        product_mod.adopt(settings, products.get())
-        store.add_event("product.created", "owner", {"repo": made["full_name"], "private": made["private"]})
-        return product_mod.view(settings, products.get())
+        try:
+            added = product_list.create(made["full_name"], branch=made["default_branch"], clone_url=made["clone_url"],
+                                        private=made["private"], pull_requests=body.pull_requests,
+                                        **product_mod.STACKS[body.stack])
+        except product_mod.ProductError as exc:
+            raise _product_error(exc)
+        store.add_event("product.created", "owner", {"repo": made["full_name"], "private": made["private"],
+                                                     "product_id": added["id"]})
+        return added
 
     # --- importing ticket files ---------------------------------------------------------------------
     @app.post("/api/import/tickets")

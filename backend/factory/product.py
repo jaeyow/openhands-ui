@@ -1,5 +1,5 @@
-"""The Product: which repository the factory builds. Config names a default; the Owner can create a new GitHub
-repository from the app and make it the Product, and that choice is kept in the database (it wins over config).
+"""Products: the repositories the factory builds (ADR 0007). The Owner adds an existing GitHub repository or creates a
+new one from the app; each becomes a record in the database.
 
 Creating a repository is the only GitHub call here that needs more than pull-request access, and it uses the
 factory's own token, which never appears in a response, an event or an agent prompt."""
@@ -24,6 +24,9 @@ class RepoError(GitHubError):
 class Repositories(Protocol):
     async def create_repository(self, name: str, private: bool, description: str = "") -> dict: ...
     async def create_file(self, full_name: str, path: str, content: str, message: str) -> None: ...
+    async def list_repositories(self) -> list[dict]: ...
+    async def get_repository(self, full_name: str) -> dict: ...
+    async def read_file(self, full_name: str, path: str, branch: str) -> str | None: ...
 
 
 class GitHubRepositories:
@@ -67,6 +70,37 @@ class GitHubRepositories:
         d = r.json()
         return {"full_name": d["full_name"], "default_branch": d.get("default_branch") or "main",
                 "clone_url": d["clone_url"], "html_url": d["html_url"], "private": d["private"]}
+
+    async def list_repositories(self) -> list[dict]:
+        """The repositories the token can push to, most recently pushed first (at most 100)."""
+        r = await self._req("GET", "https://api.github.com/user/repos",
+                            params={"per_page": 100, "sort": "pushed", "affiliation": "owner,collaborator,organization_member"})
+        if r.status_code >= 400:
+            raise RepoError("no_permission" if r.status_code in (401, 403) else "other",
+                            f"GitHub could not list repositories ({r.status_code}): {self._gh_message(r)}")
+        return [{"full_name": d["full_name"], "default_branch": d.get("default_branch") or "main",
+                 "private": bool(d.get("private")), "description": d.get("description") or ""} for d in r.json()]
+
+    async def get_repository(self, full_name: str) -> dict:
+        r = await self._req("GET", f"https://api.github.com/repos/{full_name}")
+        if r.status_code == 404:
+            raise RepoError("not_found", f"GitHub has no repository {full_name} that this token can see.")
+        if r.status_code >= 400:
+            raise RepoError("other", f"GitHub could not read {full_name} ({r.status_code}): {self._gh_message(r)}")
+        d = r.json()
+        return {"full_name": d["full_name"], "default_branch": d.get("default_branch") or "main",
+                "clone_url": d["clone_url"], "private": bool(d.get("private"))}
+
+    async def read_file(self, full_name: str, path: str, branch: str) -> str | None:
+        """A text file from the repository, or None if it is not there (or not readable)."""
+        import base64
+        r = await self._req("GET", f"https://api.github.com/repos/{full_name}/contents/{path}", params={"ref": branch})
+        if r.status_code != 200 or not isinstance(r.json(), dict) or r.json().get("encoding") != "base64":
+            return None
+        try:
+            return base64.b64decode(r.json()["content"]).decode()[:200_000]
+        except (ValueError, UnicodeDecodeError):
+            return None
 
     async def create_file(self, full_name: str, path: str, content: str, message: str) -> None:
         import base64
@@ -263,3 +297,54 @@ class Products:
                            private=bool(saved["private"]) if saved else None)
         self._db.execute("UPDATE features SET product_id=? WHERE product_id IS NULL", (made["id"],))
         return made
+
+
+# --- suggesting commands for a repository ----------------------------------------------------------------
+
+STACKS: dict[str, dict[str, str]] = {
+    "node": {"install_command": "npm install --no-audit --no-fund", "build_command": "npm run build",
+             "test_command": "npm test", "run_command": "npm run dev"},
+    "python": {"install_command": "", "build_command": "python -m compileall -q .",
+               "test_command": "python -m unittest discover", "run_command": "python app.py"},
+    "none": {"install_command": "", "build_command": "", "test_command": "", "run_command": ""},
+}
+DETECTABLE_FILES = ("package.json", "pyproject.toml", "requirements.txt", "app.py")
+
+
+def detect_commands(files: dict[str, str]) -> dict:
+    """Guess install, build, test and run commands from a few of the repository's files. The Owner always confirms or
+    edits them; a repository with nothing recognisable gets empty commands and stack 'none'."""
+    import json
+    if "package.json" in files:
+        try:
+            scripts = (json.loads(files["package.json"]).get("scripts") or {})
+        except (ValueError, AttributeError):
+            scripts = {}
+        run = "npm run dev" if "dev" in scripts else "npm start" if "start" in scripts else ""
+        return {"stack": "node", "install_command": "npm install --no-audit --no-fund",
+                "build_command": "npm run build" if "build" in scripts else "",
+                "test_command": "npm test" if "test" in scripts else "", "run_command": run}
+    if "pyproject.toml" in files or "requirements.txt" in files:
+        install = "uv sync" if "[tool.uv" in files.get("pyproject.toml", "") else \
+            "pip install -r requirements.txt" if "requirements.txt" in files else "pip install -e ."
+        return {"stack": "python", "install_command": install, "build_command": "",
+                "test_command": "python -m pytest -q" if "pytest" in (files.get("pyproject.toml", "") + files.get("requirements.txt", "")) else "python -m unittest discover",
+                "run_command": "python app.py" if "app.py" in files else ""}
+    return {"stack": "none", **STACKS["none"]}
+
+
+async def inspect_repository(repos: Repositories, repo: str, branch: str | None) -> dict:
+    """What the Add Product screen shows for an existing repository: does it exist, is the branch there with a
+    commit, and which commands look right. Nothing is saved."""
+    repo = check_repo(repo)
+    found = await repos.get_repository(repo)
+    branch = (branch or "").strip() or found["default_branch"]
+    files = {}
+    for name in DETECTABLE_FILES:
+        text = await repos.read_file(repo, name, branch)
+        if text is not None:
+            files[name] = text
+    has_commit = bool(files) or await repos.read_file(repo, "README.md", branch) is not None
+    return {"repo": found["full_name"], "private": found["private"], "default_branch": found["default_branch"],
+            "branch": branch, "clone_url": found["clone_url"], "branch_ok": has_commit,
+            "suggested": detect_commands(files)}

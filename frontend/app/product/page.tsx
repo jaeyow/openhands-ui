@@ -1,18 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import CreateRepoForm from "@/components/CreateRepoForm";
+import AddProduct from "@/components/AddProduct";
 
 export default function ProductScreen() {
   return (
     <main className="screen">
       <p><Link href="/">← Board</Link></p>
-      <h2>Create a Product</h2>
+      <h2>Add a Product</h2>
       <p className="meta">
-        Creates a new GitHub repository under the factory&apos;s GitHub account, with a first commit so features can branch
-        from it, and makes it the Product. Not possible while features are in progress.
+        A Product is a GitHub repository the factory builds features for. Add one you already have, or create a new one.
+        Adding a Product never changes the others, and features on different Products can build at the same time.
       </p>
-      <CreateRepoForm />
+      <AddProduct />
     </main>
   );
 }

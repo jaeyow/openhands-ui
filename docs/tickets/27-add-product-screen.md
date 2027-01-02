@@ -4,7 +4,7 @@
 
 **Blocked by:** 25
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `GET /api/github/repositories` lists the account's repositories (token never returned)
 - [ ] Adding an existing repository checks the branch and detects commands (package.json, pyproject.toml); the Owner can edit them

@@ -19,7 +19,7 @@ ID = {"Tailscale-User-Login": "owner@example.com", "Tailscale-User-Name": "The O
 def test_without_the_requirement_everything_is_open_for_local_development(settings):
     c = app_with(settings)
     assert c.get("/api/features").status_code == 200
-    assert c.get("/api/health").json()["product"]["repo"] == "jaeyow/factory-sandbox"
+    assert c.get("/api/health").json()["products"][0]["repo"] == "jaeyow/factory-sandbox"
 
 
 @pytest.mark.parametrize("method,path", [
@@ -41,7 +41,7 @@ def test_a_request_through_the_tailnet_is_served(settings):
 def test_the_health_check_works_without_identity_but_reveals_nothing(settings):
     c = app_with(settings, require_tailnet=True)
     assert c.get("/api/health").json() == {"status": "ok"}
-    assert c.get("/api/health", headers=ID).json()["product"]["repo"] == "jaeyow/factory-sandbox"
+    assert c.get("/api/health", headers=ID).json()["products"][0]["repo"] == "jaeyow/factory-sandbox"
 
 
 def test_an_allow_list_narrows_it_to_named_logins(settings):

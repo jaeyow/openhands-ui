@@ -35,7 +35,16 @@ export type PrFeedback = {
   error: string | null;
 };
 export type BackupStatus = { configured: boolean; ok: boolean; last_ok?: string | null; message: string };
-export type Product = { repo: string; branch: string; source: "config" | "created"; private: boolean | null; can_create: boolean };
+export type Commands = { install_command: string; build_command: string; test_command: string; run_command: string };
+export type Product = Commands & {
+  id: number; name: string; repo: string; branch: string; clone_url: string; push_url: string;
+  pull_requests: "github" | "none"; private: boolean | null; archived_at: string | null; created_at: string;
+};
+export type RepoInfo = { full_name: string; default_branch: string; private: boolean; description: string };
+export type Inspection = {
+  repo: string; private: boolean; default_branch: string; branch: string; clone_url: string; branch_ok: boolean;
+  suggested: Commands & { stack: string };
+};
 export type Chat = { messages: ChatMessage[]; pending: boolean };
 
 async function json<T>(r: Response): Promise<T> {
@@ -66,9 +75,16 @@ export const api = {
     send("POST", `/api/features/${id}/tickets/reorder`, { order }).then((r) => json<Ticket[]>(r)),
   addTicket: (id: number, t: { title: string; what_to_build: string; acceptance: string[]; kind: string; blocked_by: number[] }) =>
     post(`/api/features/${id}/tickets`, t).then((r) => json<Ticket>(r)),
-  product: () => fetch("/api/product", { cache: "no-store" }).then((r) => json<Product>(r)),
-  createRepository: (name: string, isPrivate: boolean, description: string, starterFiles: Record<string, string>) =>
-    post("/api/product/repository", { name, private: isPrivate, description, starter_files: starterFiles }).then((r) => json<Product>(r)),
+  products: (includeArchived = false) =>
+    fetch(`/api/products${includeArchived ? "?include_archived=true" : ""}`, { cache: "no-store" }).then((r) => json<Product[]>(r)),
+  addProduct: (p: Partial<Product> & { repo: string }) => post("/api/products", p).then((r) => json<Product>(r)),
+  editProduct: (id: number, patch: Partial<Product>) => send("PATCH", `/api/products/${id}`, patch).then((r) => json<Product>(r)),
+  archiveProduct: (id: number) => post(`/api/products/${id}/archive`).then((r) => json<Product>(r)),
+  githubRepos: () => fetch("/api/github/repositories", { cache: "no-store" }).then((r) => json<RepoInfo[]>(r)),
+  inspectRepo: (repo: string, branch: string) =>
+    post("/api/products/inspect", { repo, branch: branch || null }).then((r) => json<Inspection>(r)),
+  newRepository: (name: string, isPrivate: boolean, description: string, stack: string) =>
+    post("/api/products/new-repository", { name, private: isPrivate, description, stack }).then((r) => json<Product>(r)),
   importTickets: (folder: string, title: string) =>
     post("/api/import/tickets", { folder, title: title || undefined }).then((r) => json<{ feature_id: number; created: number; updated: number; unchanged: number; tickets: number }>(r)),
   startImported: (id: number) => post(`/api/features/${id}/start`).then((r) => json<Feature>(r)),
