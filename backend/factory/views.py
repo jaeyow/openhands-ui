@@ -153,10 +153,11 @@ async def pr_summary(store: Store, runner, settings, feature: dict) -> dict:
     preview = store.latest_preview(check["id"]) if check else None
     verdicts = [e for e in store.list_events(fid, ("ticket.verified",)) if check and e["ticket_id"] == check["id"]]
     repo = runner._feature_repo(fid)
+    product = runner.product_settings(fid)
     stat = commits = ""
     if os.path.isdir(repo):
         try:
-            base = f"origin/{settings.product_branch}"
+            base = f"origin/{product.product_branch}"
             stat = store.redact(await git.run_git("diff", "--no-ext-diff", "--no-textconv", "--stat", f"{base}..HEAD", cwd=repo))
             commits = store.redact(await git.run_git("log", "--format=%h %s", f"{base}..HEAD", cwd=repo))
         except git.GitError:
@@ -167,9 +168,9 @@ async def pr_summary(store: Store, runner, settings, feature: dict) -> dict:
                         "proof": store.list_proofs(t["id"]) and True or False})
     return {
         "pr": pr and {"number": pr["number"], "url": pr["url"], "status": pr["status"], "head": pr["head"], "base": pr["base"]},
-        "local": ({"branch": f"factory/feature-{fid}", "base": settings.product_branch,
-                   "target": settings.product_push_url or settings.product_clone_url or f"github.com/{settings.product_repo}"}
-                  if settings.pull_requests == "none" else None),
+        "local": ({"branch": f"factory/feature-{fid}", "base": product.product_branch,
+                   "target": product.product_push_url or product.product_clone_url or f"github.com/{product.product_repo}"}
+                  if product.pull_requests == "none" else None),
         "step": feature["step"], "status": feature["status"],
         "spec": spec and {"title": spec["title"], "markdown": spec["markdown"]},
         "tickets": tickets, "diff_stat": stat, "commits": commits.splitlines(),

@@ -14,7 +14,7 @@ def test_no_install_command_means_no_install_step(live, engine):
 
 
 def test_the_install_runs_first_in_the_sandbox_workspace_then_build_then_test(live, engine, live_settings):
-    live_settings.install_command = "npm install --no-audit"
+    live.patch("/api/products/1", json={"install_command": "npm install --no-audit"})
     fid, dev = start(live, engine)
     play_developer(engine, dev, "a.py")
     wait_for(lambda: stages(live, fid) == ["reviewing"], "reviewing")
@@ -25,7 +25,7 @@ def test_the_install_runs_first_in_the_sandbox_workspace_then_build_then_test(li
 
 
 def test_a_failed_install_is_a_failed_gate_round_with_the_output_for_the_developer(live, engine, live_settings):
-    live_settings.install_command = "npm install"
+    live.patch("/api/products/1", json={"install_command": "npm install"})
     engine.script_command("npm install", 1, "npm ERR! 404 package 'no-such-pkg' not found")
     fid, dev = start(live, engine)
     play_developer(engine, dev, "a.py")
@@ -35,7 +35,7 @@ def test_a_failed_install_is_a_failed_gate_round_with_the_output_for_the_develop
 
 
 def test_previews_install_first_so_the_feature_repository_can_run(live, engine, live_settings):
-    live_settings.install_command = "npm install"
+    live.patch("/api/products/1", json={"install_command": "npm install"})
     fid, dev = start(live, engine)
     play_developer(engine, dev, "a.py")
     review(engine)

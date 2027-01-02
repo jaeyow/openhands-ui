@@ -6,13 +6,13 @@ from tests.test_runner import (
 from tests.test_routing import TWO  # noqa: F401
 
 
-def local(live_settings):
-    live_settings.pull_requests = "none"
+def local(live, live_settings):
+    live.patch("/api/products/1", json={"pull_requests": "none"})  # a Product setting now (ADR 0007)
     live_settings.github_token = __import__("pydantic").SecretStr("")
 
 
 def test_without_github_the_branch_is_pushed_and_the_review_screen_says_so(live, engine, push_remote, live_settings):
-    local(live_settings)
+    local(live, live_settings)
     fid = build_all(live, engine)
     f = wait_for(lambda: (x := feature(live, fid))["step"] == "pr_review" and x, "ready for review")
     assert f["status"] == "waiting_on_me" and f["attention"] is None
@@ -27,7 +27,7 @@ def test_without_github_the_branch_is_pushed_and_the_review_screen_says_so(live,
 
 
 def test_approving_without_github_completes_the_feature(live, engine, live_settings):
-    local(live_settings)
+    local(live, live_settings)
     fid = build_all(live, engine)
     wait_for(lambda: feature(live, fid)["step"] == "pr_review", "review")
     assert live.post(f"/api/features/{fid}/pr/approve").status_code == 200
@@ -39,7 +39,7 @@ def test_approving_without_github_completes_the_feature(live, engine, live_setti
 
 
 def test_sending_back_works_the_same_without_github(live, engine, live_settings):
-    local(live_settings)
+    local(live, live_settings)
     fid = build_all(live, engine)
     wait_for(lambda: feature(live, fid)["step"] == "pr_review", "review")
     assert live.post(f"/api/features/{fid}/pr/send-back", json={"reason": "shout it"}).status_code == 200

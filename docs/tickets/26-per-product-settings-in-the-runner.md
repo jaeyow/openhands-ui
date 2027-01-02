@@ -4,7 +4,7 @@
 
 **Blocked by:** 25
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Clone, branch, gate commands, preview run command, push and draft PR all use the Feature's Product
 - [ ] The one `FACTORY_GITHUB_TOKEN` is used for every repository; agents still never see it (ADR 0003)

@@ -17,6 +17,7 @@ from .actions import final_action, parse_reply
 from .config import Settings
 from .engine import Engine, EngineError, EngineNotFound, Profile, RunInfo, RunStatus, agent_replied
 from .github import GitHubError, PullRequests
+from .product import Products
 from .limits import context_exceeded, limit_reset
 from .routing import prompt_tokens, route_ticket
 from .store import Store
@@ -37,9 +38,12 @@ SPEC_FILE = "FEATURE_SPEC.md"  # a copy of the approved spec in a ticket workspa
 
 
 class Runner:
-    def __init__(self, store: Store, engine: Engine, settings: Settings, github: PullRequests | None = None):
+    def __init__(self, store: Store, engine: Engine, settings: Settings, github: PullRequests | None = None,
+                 github_for: Callable[[str], PullRequests | None] | None = None):
+        """`github_for("owner/name")` gives the pull request client for one repository; a single `github` serves all."""
         self._store, self._engine, self._settings = store, engine, settings
-        self._github = github
+        self._github_for = github_for or (lambda repo: github)
+        self._products = Products(store.db)
         self._lock = asyncio.Lock()
         self.clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # replaceable in tests
         self._watch_state: dict[str, tuple[str, int, datetime]] = {}  # run id -> (what, events, since)
@@ -60,11 +64,30 @@ class Runner:
             return self._feature_repo(ticket["feature_id"])
         return self._ticket_dir(ticket["feature_id"], ticket["seq"])
 
-    def _push_url(self) -> str:
-        return self._settings.product_push_url or self._clone_url()
+    # --- the Feature's Product (ADR 0007) -----------------------------------------------------
+    def product_settings(self, fid: int) -> Settings:
+        """The settings for one Feature: the factory's own, with the repository, branch, commands and pull request
+        mode of the Feature's Product laid over them. A Feature with no Product keeps the factory's own values."""
+        feature = self._store.get_feature(fid)
+        product = self._products.get(feature["product_id"]) if feature and feature.get("product_id") else None
+        if not product:
+            return self._settings
+        return self._settings.model_copy(update={
+            "product_repo": product["repo"], "product_branch": product["branch"],
+            "product_clone_url": product["clone_url"], "product_push_url": product["push_url"],
+            "install_command": product["install_command"], "build_command": product["build_command"],
+            "test_command": product["test_command"], "run_command": product["run_command"],
+            "pull_requests": product["pull_requests"]})
 
-    def _clone_url(self) -> str:
-        return self._settings.product_clone_url or f"https://github.com/{self._settings.product_repo}.git"
+    def github_for(self, fid: int) -> PullRequests | None:
+        return self._github_for(self.product_settings(fid).product_repo)
+
+    def _push_url(self, fid: int) -> str:
+        return self.product_settings(fid).product_push_url or self._clone_url(fid)
+
+    def _clone_url(self, fid: int) -> str:
+        s = self.product_settings(fid)
+        return s.product_clone_url or f"https://github.com/{s.product_repo}.git"
 
     # --- one pass ------------------------------------------------------------------------
     async def snapshot_logs(self) -> None:
@@ -327,8 +350,8 @@ class Runner:
         if not os.path.isdir(repo):
             os.makedirs(self._feature_dir(fid), exist_ok=True)
             await git.prepare_feature_repo(
-                self._clone_url(), self._settings.github_token.get_secret_value(), repo,
-                self._settings.product_branch, _branch(fid))
+                self._clone_url(fid), self._settings.github_token.get_secret_value(), repo,
+                self.product_settings(fid).product_branch, _branch(fid))
         dest = self._ticket_dir(fid, seq)
         if not os.path.isdir(dest):
             await git.clone_for_ticket(repo, dest, _branch(fid), f"ticket-{seq}")
@@ -339,7 +362,7 @@ class Runner:
     def _developer_prompt(self, feature: dict, ticket: dict) -> str:
         spec = self._store.approved_spec(feature["id"])
         criteria = "\n".join(f"- {c}" for c in ticket["acceptance"])
-        s = self._settings
+        s = self.product_settings(feature["id"])
         return (
             f"You are the Developer on ticket {ticket['seq']} of a feature: {ticket['title']}.\n\n"
             f"## What to build\n{ticket['body']}\n\n## Acceptance criteria\n{criteria}\n\n"
@@ -469,8 +492,9 @@ class Runner:
     async def _run_gate(self, feature: dict, ticket: dict, workspace: str) -> str | None:
         """Run build then test. Returns a description of the failure, or None when both pass."""
         transcript = []
-        for label, command in (("install", self._settings.install_command), ("build", self._settings.build_command),
-                               ("test", self._settings.test_command)):
+        product = self.product_settings(feature["id"])
+        for label, command in (("install", product.install_command), ("build", product.build_command),
+                               ("test", product.test_command)):
             if not command.strip():
                 continue
             # FACTORY_GATE=1 lets a product tell the factory's official check from a developer's own run.
@@ -718,8 +742,8 @@ class Runner:
                 return port
         raise EngineError("no free preview port")
 
-    async def _install(self, workspace: str) -> None:
-        cmd = self._settings.install_command.strip()
+    async def _install(self, fid: int, workspace: str) -> None:
+        cmd = self.product_settings(fid).install_command.strip()
         if not cmd:
             return
         result = await self._engine.execute(workspace, f"export FACTORY_GATE=1; {cmd}", self._settings.gate_command_timeout_seconds)
@@ -727,10 +751,10 @@ class Runner:
             raise EngineError(f"installing the product's dependencies failed (`{cmd}`): {_tail(result.output, 800)}")
 
     async def _start_preview(self, feature: dict, ticket: dict, workspace: str) -> None:
-        await self._install(workspace)  # a fresh clone (or the feature repository) may not have its dependencies yet
+        await self._install(feature["id"], workspace)  # a fresh clone (or the feature repository) may not have its dependencies yet
         port = self._free_port()
         preview_id = self._store.create_preview(ticket["id"], port)  # intent first
-        handle = await self._engine.start_background(workspace, f"PORT={port} {self._settings.run_command}")
+        handle = await self._engine.start_background(workspace, f"PORT={port} {self.product_settings(feature['id']).run_command}")
         self._store.update_preview(preview_id, "running", handle)
         self._event("ticket.preview_started", "factory", feature, ticket, port=port, url=self._public_url(port))
 
@@ -747,7 +771,7 @@ class Runner:
         if age > self._settings.preview_startup_timeout_seconds:
             log = await self._stop_preview(feature, ticket, preview)
             await self._round_failed(feature, ticket, self._store.ticket_runs(ticket["id"], "developer")[-1], "preview",
-                                     f"The Preview (`{self._settings.run_command}` with PORT={port}) did not respond "
+                                     f"The Preview (`{self.product_settings(feature['id']).run_command}` with PORT={port}) did not respond "
                                      f"within {self._settings.preview_startup_timeout_seconds}s.\nIts output:\n{_tail(log)}")
 
     async def _stop_preview(self, feature: dict, ticket: dict, preview: dict) -> str:
@@ -1219,18 +1243,20 @@ class Runner:
 
     async def _publish(self, feature: dict) -> None:
         fid = feature["id"]
-        local = self._settings.pull_requests == "none"
-        if self._github is None and not local:
+        product = self.product_settings(fid)
+        local = product.pull_requests == "none"
+        github = self.github_for(fid)
+        if github is None and not local:
             raise GitHubError("GitHub is not configured")
         repo, branch = self._feature_repo(fid), _branch(fid)
-        await git.push_branch(repo, self._push_url(), self._settings.github_token.get_secret_value(), branch)
+        await git.push_branch(repo, self._push_url(fid), self._settings.github_token.get_secret_value(), branch)
         head = await git.run_git("rev-parse", "--short", "HEAD", cwd=repo)
         if not any(e["data"].get("head") == head for e in self._store.list_events(fid, ("feature.pushed",))):
             self._store.add_event("feature.pushed", "factory", {"branch": branch, "head": head}, feature_id=fid)
         if local:  # a local trial: the finished branch is the deliverable; there is no pull request to open
             if not self._seen_feature_event(fid, "pr.skipped", head=head):
                 self._store.add_event("pr.skipped", "factory", {"branch": branch, "head": head,
-                                                                "reason": "FACTORY_PULL_REQUESTS=none"}, feature_id=fid)
+                                                                "reason": "this Product does not open pull requests"}, feature_id=fid)
             await self.ensure_review_preview(feature)
             self._store.set_attention(fid, None)
             self._store.set_step(fid, "pr_review", "waiting_on_me")
@@ -1238,15 +1264,15 @@ class Runner:
         title, body = self._pr_text(feature)
         pr = self._store.get_pr(fid)
         if pr is None:
-            found = await self._github.find_open(branch)  # a crash after creating it must not create a second one
+            found = await github.find_open(branch)  # a crash after creating it must not create a second one
             if found is None:
-                found = await self._github.create_draft(branch, self._settings.product_branch, title, body)
+                found = await github.create_draft(branch, product.product_branch, title, body)
             self._store.save_pr(fid, found["number"], found["node_id"], found["html_url"], branch,
-                                self._settings.product_branch)
+                                product.product_branch)
             self._store.add_event("pr.opened", "factory", {"number": found["number"], "url": found["html_url"]},
                                   feature_id=fid)
         else:
-            await self._github.update(pr["number"], title, body)
+            await github.update(pr["number"], title, body)
             self._store.add_event("pr.updated", "factory", {"number": pr["number"], "head": head}, feature_id=fid)
         await self.ensure_review_preview(feature)
         self._store.set_attention(fid, None)
@@ -1278,11 +1304,11 @@ class Runner:
     async def approve_pr(self, feature_id: int) -> None:
         feature = self._store.get_feature(feature_id)
         pr = self._store.get_pr(feature_id)
-        local = self._settings.pull_requests == "none"
+        local = self.product_settings(feature_id).pull_requests == "none"
         if feature["step"] != "pr_review" or (pr is None and not local):
             raise ValueError("There is no pull request waiting for your decision.")
         if pr is not None and pr["status"] != "ready":  # replay-safe: marking ready twice is skipped
-            await self._github.mark_ready(pr["number"], pr["node_id"])
+            await self.github_for(feature_id).mark_ready(pr["number"], pr["node_id"])
             self._store.set_pr_status(feature_id, "ready")
         await self._stop_review_preview(feature_id)
         self._store.add_approval(feature_id, "pull_request", "approved")

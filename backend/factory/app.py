@@ -20,7 +20,7 @@ from .redact import Redactor
 from .runner import Runner
 from .notify import Notifier
 from . import product as product_mod, views
-from .github import GitHubClient, GitHubError, PullRequests
+from .github import GitHubClient, GitHubError, GitHubForRepos, PullRequests
 from .store import Store
 from .tickets_plan import CLARITIES, KINDS, RISKS, SIZES, parse_ticket_set
 
@@ -137,9 +137,9 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         product_mod.adopt(settings, saved_product)  # the Owner's choice, kept in the database, wins over config
     product_list = product_mod.Products(store.db)
     product_list.migrate_from_settings(settings)  # first start after ADR 0007: the env-defined Product becomes a record
-    github = github or GitHubClient(settings.product_repo, settings.github_token.get_secret_value())
+    github_for = (lambda repo: github) if github else GitHubForRepos(settings.github_token.get_secret_value())
     repos = repos or product_mod.GitHubRepositories(settings.github_token.get_secret_value())
-    runner = Runner(store, engine, settings, github)
+    runner = Runner(store, engine, settings, github_for=github_for)
     notifier = Notifier(store, settings, redactor, notify_transport)
 
     @asynccontextmanager
@@ -636,7 +636,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         pr = store.get_pr(feature_id)
         if pr is None:
             return {"checks": [], "comments": [], "error": None}
-        got = await feedback.fetch(runner, github, feature, pr["number"])
+        got = await feedback.fetch(runner, runner.github_for(feature["id"]), feature, pr["number"])
         return {"checks": feedback.checks_view(got["checks"], store.redact),
                 "comments": feedback.comments_view(got["comments"], store.redact), "error": got["error"]}
 
@@ -651,7 +651,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         pr = store.get_pr(feature_id)
         if feature["step"] != "pr_review" or pr is None:
             raise HTTPException(409, "There is no pull request waiting for your decision.")
-        got = await feedback.fetch(runner, github, feature, pr["number"])
+        got = await feedback.fetch(runner, runner.github_for(feature["id"]), feature, pr["number"])
         if got["error"]:
             raise HTTPException(502, got["error"])
         check = next((c for c in got["checks"] if feedback.check_key(c) == body.item), None)
@@ -804,8 +804,6 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
                             test_command=settings.test_command, run_command=settings.run_command,
                             pull_requests=settings.pull_requests, private=made["private"])
         product_mod.adopt(settings, products.get())
-        if isinstance(github, GitHubClient):
-            github.set_repo(settings.product_repo)
         store.add_event("product.created", "owner", {"repo": made["full_name"], "private": made["private"]})
         return product_mod.view(settings, products.get())
 

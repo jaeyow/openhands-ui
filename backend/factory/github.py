@@ -95,3 +95,16 @@ class GitHubClient:
                 out.append({"id": c["id"], "kind": kind, "author": (c.get("user") or {}).get("login") or "unknown",
                             "body": body, "path": c.get("path"), "url": c.get("html_url") or ""})
         return out
+
+
+class GitHubForRepos:
+    """One client per repository, all with the account's single token (ADR 0007). Called with "owner/name"."""
+
+    def __init__(self, token: str):
+        self._token = token
+        self._clients: dict[str, GitHubClient] = {}
+
+    def __call__(self, repo: str) -> GitHubClient:
+        if repo not in self._clients:
+            self._clients[repo] = GitHubClient(repo, self._token)
+        return self._clients[repo]
