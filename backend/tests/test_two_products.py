@@ -31,6 +31,7 @@ def start_feature(live, engine, product_id, idea):
 
 
 def test_each_feature_is_built_in_its_own_products_repository(live, engine, tmp_path):
+    live.put("/api/settings/parallel", json={"max_running_tickets": 2})  # room for one ticket from each Product
     first = live.get("/api/products").json()[0]
     other_repo = make_repo(tmp_path, "other-product", "OTHER.md")
     second = live.post("/api/products", json={

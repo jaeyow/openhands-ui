@@ -288,6 +288,13 @@ MIGRATIONS = [
     CREATE UNIQUE INDEX products_repo_live ON products(repo) WHERE archived_at IS NULL;
     ALTER TABLE features ADD COLUMN product_id INTEGER REFERENCES products(id);
     """,
+    # 20: factory-wide settings the Owner changes in the app (e.g. how many tickets run at once); absent = config value
+    """
+    CREATE TABLE factory_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    """,
 ]
 
 

@@ -20,6 +20,7 @@ def settings(tmp_path) -> Settings:
         database_path=str(tmp_path / "factory.db"),
         workspaces_dir=str(tmp_path / "ws"),
         enable_diagnostics=True,
+        max_parallel_tickets=1,  # the factory default is 4; most tests want one ticket at a time
     )
 
 
@@ -68,6 +69,7 @@ def live_settings(tmp_path, product_url, push_remote) -> Settings:
         build_command="npm run build", test_command="npm test", run_command="npm run dev",
         agent_server_url="http://agent:8000", database_path=str(tmp_path / "f.db"),
         workspaces_dir=str(tmp_path / "ws"), engine_poll_seconds=0.02,
+        max_parallel_tickets=1,
     )
 
 

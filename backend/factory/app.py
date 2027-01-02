@@ -41,6 +41,10 @@ class NewFeature(BaseModel):
     product_id: int | None = None  # omitted: the only Product, when there is exactly one
 
 
+class ParallelLimit(BaseModel):
+    max_running_tickets: int = Field(ge=1, le=16)
+
+
 class NewProduct(BaseModel):
     repo: str = Field(min_length=1, max_length=200)  # owner/name
     name: str = Field(default="", max_length=100)
@@ -732,6 +736,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None,
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         return store.get_feature(feature_id)
+
+    # --- how many tickets run at once, across every Product (ADR 0007) -----------------------------------
+    @app.get("/api/settings/parallel")
+    async def get_parallel_limit():
+        return {"max_running_tickets": runner.max_running_tickets()}
+
+    @app.put("/api/settings/parallel")
+    async def set_parallel_limit(body: ParallelLimit):
+        store.set_setting("max_running_tickets", str(body.max_running_tickets))
+        store.add_event("settings.parallel_changed", "owner", {"max_running_tickets": body.max_running_tickets})
+        return {"max_running_tickets": runner.max_running_tickets()}
 
     # --- the Products (ADR 0007) ---------------------------------------------------------------------
     _PRODUCT_STATUS = {"invalid": 400, "missing": 404, "duplicate": 409, "in_use": 409}

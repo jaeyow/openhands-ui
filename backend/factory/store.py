@@ -39,6 +39,15 @@ class Store:
                 "feature_id": r["feature_id"], "ticket_id": r["ticket_id"],
                 "data": json.loads(r["data"])}
 
+    # --- factory-wide settings the Owner changes in the app ---------------------------------------
+    def get_setting(self, key: str) -> str | None:
+        r = self.db.one("SELECT value FROM factory_settings WHERE key=?", (key,))
+        return r["value"] if r else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.db.execute("INSERT INTO factory_settings(key, value) VALUES (?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
     # --- features -------------------------------------------------------------------------
     def create_feature(self, title: str, product_id: int | None = None) -> dict:
         cur = self.db.execute("INSERT INTO features (title, product_id) VALUES (?, ?)",

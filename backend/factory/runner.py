@@ -23,6 +23,7 @@ from .routing import prompt_tokens, route_ticket
 from .store import Store
 
 EXCERPT = 3000
+_WAITING = object()  # `_tickets_to_advance`: a ticket could start, but every factory-wide slot is taken by other work
 _BLOCKED = object()  # `_tickets_to_advance`: tickets are left, but every one of them is waiting on another
 
 
@@ -44,6 +45,7 @@ class Runner:
         self._store, self._engine, self._settings = store, engine, settings
         self._github_for = github_for or (lambda repo: github)
         self._products = Products(store.db)
+        self._next_product = 0  # the Product served last when free ticket slots were shared out
         self._lock = asyncio.Lock()
         self.clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # replaceable in tests
         self._watch_state: dict[str, tuple[str, int, datetime]] = {}  # run id -> (what, events, since)
@@ -114,12 +116,14 @@ class Runner:
                     await self._settle_pause(feature)
                 except EngineError:
                     pass  # try again on the next pass
-            for feature in self._store.features_building(self.clock().isoformat()):
+            building = self._store.features_building(self.clock().isoformat())
+            starts = self._start_allowance(building)
+            for feature in building:
                 if feature["wait_until"]:  # the usage limit has reset: stop showing the waiting notice
                     self._store.set_wait(feature["id"], None, None)
                     self._store.mark_tick(feature["id"], self.clock().isoformat())
                 try:
-                    await self._step(feature)
+                    await self._step(feature, starts.get(feature["id"], 0))
                 except (git.GitError, EngineError, OSError) as exc:
                     self._stop(feature["id"], None, f"{type(exc).__name__}: {exc}")
                     await self._release_previews(feature["id"])
@@ -131,7 +135,55 @@ class Runner:
                                attention={"kind": "publish_failed", "ticket": None, "message":
                                           f"Publishing the pull request failed: {exc}", "options": ["retry_publish", "abandon"]})
 
-    async def _step(self, feature: dict) -> None:
+    def max_running_tickets(self) -> int:
+        """The most tickets worked at the same time across the whole factory: the Owner's choice in the app, else config."""
+        chosen = self._store.get_setting("max_running_tickets")
+        return max(1, int(chosen) if chosen else self._settings.max_parallel_tickets)
+
+    def _start_allowance(self, features: list[dict]) -> dict[int, int]:
+        """How many new tickets each building Feature may start in this pass (ADR 0007). Tickets already under way
+        count against the one factory-wide limit. Each free slot goes to the Product running the fewest tickets (ties
+        take turns), so a big backlog in one Product cannot starve another, and a Product on its own may use them
+        all. The whole-feature check never waits for a slot: it is one ticket, and it starts only after the rest."""
+        ready: dict[int, dict[int, int]] = {}  # product id -> feature id -> tickets that could start now
+        load: dict[int, int] = {}  # product id -> tickets under way now
+        running = 0
+        for feature in features:
+            product = feature.get("product_id") or 0
+            tickets = self._store.list_tickets(feature["id"], include_system=True)
+            real = [t for t in tickets if not t.get("system")]
+            under_way = sum(1 for t in tickets if t["stage"] not in ("todo", "completed"))
+            running += under_way
+            load[product] = load.get(product, 0) + under_way
+            done = {t["seq"] for t in real if t["stage"] == "completed"}
+            known = {t["seq"] for t in real}
+            can_start = sum(1 for t in real if t["stage"] == "todo"
+                            and all(b in done or b not in known for b in t["blocked_by"]))
+            if can_start:
+                ready.setdefault(product, {})[feature["id"]] = can_start
+        free = self.max_running_tickets() - running
+        allowance: dict[int, int] = {}
+        turn = self._next_product
+        while free > 0 and any(ready.values()):
+            waiting = [p for p in sorted(ready) if ready[p]]
+            fewest = min(load.get(p, 0) for p in waiting)
+            tied = [p for p in waiting if load.get(p, 0) == fewest]
+            product = ([p for p in tied if p > turn] + [p for p in tied if p <= turn])[0]
+            queue = ready[product]
+            fid = next(iter(queue))  # the Product's Features take turns too
+            allowance[fid] = allowance.get(fid, 0) + 1
+            queue[fid] -= 1
+            if not queue[fid]:
+                del queue[fid]
+            else:
+                queue[fid] = queue.pop(fid)
+            load[product] = load.get(product, 0) + 1
+            turn = product
+            free -= 1
+        self._next_product = turn
+        return allowance
+
+    async def _step(self, feature: dict, starts: int = 1) -> None:
         fid = feature["id"]
         tickets = self._store.list_tickets(fid, include_system=True)
         if not tickets:  # every ticket was deleted: say so instead of sitting silent
@@ -139,7 +191,9 @@ class Runner:
             self._stop(fid, None, message, attention={"kind": "blocked", "ticket": None, "message": message,
                                                       "options": ["abandon"]})
             return
-        chosen = self._tickets_to_advance(tickets)
+        chosen = self._tickets_to_advance(tickets, starts)
+        if chosen is _WAITING:  # nothing to do until another ticket, here or in another Product, finishes
+            return
         if chosen is _BLOCKED:
             self._stop_blocked(fid, tickets)
             return
@@ -185,11 +239,11 @@ class Runner:
         elif current["stage"] == "verifying":
             await self._check_verifier(feature, current)
 
-    def _tickets_to_advance(self, tickets: list[dict]):
+    def _tickets_to_advance(self, tickets: list[dict], starts: int = 1):
         """The tickets to work on in this pass: every ticket already under way, plus new To do tickets whose
-        blockers are all completed, up to `max_parallel_tickets` in all. Deleted tickets block nothing. The
+        blockers are all completed, as many as `starts` allows (the factory-wide limit is applied in `_start_allowance`). Deleted tickets block nothing. The
         whole-feature check comes only after every real ticket. An empty list means everything is done;
-        `_BLOCKED` means tickets are left but none of them can start."""
+        `_BLOCKED` means tickets are left but none of them can start; `_WAITING` that one could, but no slot is free."""
         real = [t for t in tickets if not t.get("system")]
         unfinished = [t for t in real if t["stage"] != "completed"]
         if not unfinished:
@@ -198,10 +252,12 @@ class Runner:
         under_way = [t for t in unfinished if t["stage"] != "todo"]
         done = {t["seq"] for t in real if t["stage"] == "completed"}
         known = {t["seq"] for t in real}
-        room = max(1, self._settings.max_parallel_tickets) - len(under_way)
         starting = [t for t in unfinished if t["stage"] == "todo"
-                    and all(b in done or b not in known for b in t["blocked_by"])][:max(room, 0)]
-        return under_way + starting or _BLOCKED
+                    and all(b in done or b not in known for b in t["blocked_by"])][:max(starts, 0)]
+        if under_way or starting:
+            return under_way + starting
+        ready = any(t["stage"] == "todo" and all(b in done or b not in known for b in t["blocked_by"]) for t in unfinished)
+        return _WAITING if ready else _BLOCKED
 
     def _stop_blocked(self, fid: int, tickets: list[dict]) -> None:
         done = {t["seq"] for t in tickets if not t.get("system") and t["stage"] == "completed"}

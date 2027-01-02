@@ -4,7 +4,7 @@
 
 **Blocked by:** 25, 26
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] At most N tickets run at once in total; default 4; N editable in the app and stored in the database
 - [ ] Two Products with ready tickets each get their share; one alone uses all slots
